@@ -7,6 +7,7 @@ import { createStore } from "./secrets/index.js";
 import { serveStdio, Switchboard, VERSION } from "./server.js";
 import { HARNESSES, runSetup } from "./installers/index.js";
 import { InboxCard, InboxView } from "./inbox.js";
+import { syncCli } from "./sync.js";
 
 const USAGE = `switchboard ${VERSION}
 
@@ -34,6 +35,8 @@ Usage:
       snooze <id> --until 2h|tomorrow|ISO
       poll [--harness H] [--agent A] [--ack]
       distill-export [--mark-distilled]
+  switchboard sync [status|pull|push|run|init-remote <url>] [--message M] [--json]
+      keep Home (memory, skills) in lockstep across Macs over a git remote
 `;
 
 function flag(args: string[], name: string): string | undefined {
@@ -237,6 +240,8 @@ export async function main(argv: string[]): Promise<number> {
       }
       case "inbox":
         return await inbox(root, args);
+      case "sync":
+        return await syncCli(root, args);
       case "search": {
         const sb = new Switchboard({ root });
         console.log(JSON.stringify(sb.memory.search(args.join(" ")), null, 2));

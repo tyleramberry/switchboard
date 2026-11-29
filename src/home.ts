@@ -165,7 +165,7 @@ export function initHome(root: string): InitResult {
   dir(p.state);
   file(p.agents, AGENTS_TEMPLATE);
   file(p.manifest, MANIFEST_TEMPLATE);
-  file(join(p.root, ".gitignore"), ".switchboard/\n.env\n*.keychain*\n");
+  file(join(p.root, ".gitignore"), ".switchboard/\n.env\n*.db*\n*.keychain*\n");
   file(join(p.memory, "welcome-to-switchboard.md"), WELCOME_NOTE);
   dir(join(p.skills, "switchboard-handoff"));
   file(join(p.skills, "switchboard-handoff", "SKILL.md"), EXAMPLE_SKILL);

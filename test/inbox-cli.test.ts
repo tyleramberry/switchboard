@@ -46,7 +46,8 @@ test("Switchboard does not register any inbox MCP tool (zero schema tokens)", as
   try {
     const server: any = buildServer(sb);
     const names = Object.keys(server._registeredTools ?? {});
-    assert.ok(names.length === 7, names.join(","));
+    // Sprint 6 adds delegation/MySI tools; the invariant under test is that inbox stays CLI-only.
+    assert.ok(names.length >= 7, names.join(","));
     assert.equal(names.some((n) => n.includes("inbox")), false);
   } finally {
     sb.close();

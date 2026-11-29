@@ -7,6 +7,7 @@ import { createStore } from "./secrets/index.js";
 import { serveStdio, Switchboard, VERSION } from "./server.js";
 import { HARNESSES, runSetup } from "./installers/index.js";
 import { InboxCard, InboxView } from "./inbox.js";
+import { delegateCli } from "./delegate.js";
 
 const USAGE = `switchboard ${VERSION}
 
@@ -34,6 +35,11 @@ Usage:
       snooze <id> --until 2h|tomorrow|ISO
       poll [--harness H] [--agent A] [--ack]
       distill-export [--mark-distilled]
+  switchboard delegate <command> [--json]   cross-harness delegation (Chief of Staff)
+      send --to <harness> --task T [--from H] [--context-query Q] [--workdir D]
+             [--timeout S] [--save-handoff]
+      list [--to H] [--from H] [--status S] [--limit N]
+      status <id> | result <id> | cancel <id>
 `;
 
 function flag(args: string[], name: string): string | undefined {
@@ -237,6 +243,8 @@ export async function main(argv: string[]): Promise<number> {
       }
       case "inbox":
         return await inbox(root, args);
+      case "delegate":
+        return await delegateCli(root, args);
       case "search": {
         const sb = new Switchboard({ root });
         console.log(JSON.stringify(sb.memory.search(args.join(" ")), null, 2));

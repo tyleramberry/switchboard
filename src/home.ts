@@ -21,6 +21,8 @@ export interface HomePaths {
   mysiDb: string;
   /** SQLite personal + agent to-do list (ephemeral, gitignored with the rest of .switchboard/). */
   todosDb: string;
+  /** Runtime discovery file for `switchboard ui` (mode 0600); lets the Hermes Desktop plugin find the running UI. */
+  uiSession: string;
 }
 
 export function resolveHome(env: NodeJS.ProcessEnv = process.env): string {
@@ -44,6 +46,7 @@ export function homePaths(root: string): HomePaths {
     delegationsDb: join(root, ".switchboard", "delegations.db"),
     mysiDb: join(root, ".switchboard", "mysi.db"),
     todosDb: join(root, ".switchboard", "todos.db"),
+    uiSession: join(root, ".switchboard", "ui-session.json"),
   };
 }
 

@@ -13,11 +13,19 @@
  *
  * Usage: npm run distill [-- --json] [-- --dry-run]
  *   --json     machine-readable bundle on stdout
- *   --dry-run  peek only: do not mark cards distilled and do not open conflict cards
+ *   --dry-run  peek only: do not mark cards distilled, do not open conflict cards, print the
+ *              proposed rules and conflicts, and write no audit entry
+ *
+ * Idempotent: a card is marked distilled once and never re-exported, and a conflict card is
+ * never opened twice for the same question while one is still open. Every real run appends one
+ * counts-only summary line to .switchboard/audit.jsonl.
  */
 import { fileURLToPath } from "node:url";
+import { appendFileSync, mkdirSync } from "node:fs";
+import { dirname } from "node:path";
 import type { Switchboard } from "../src/server.js";
 import type { InboxCard } from "../src/inbox.js";
+import { homePaths } from "../src/home.js";
 
 export interface DistillItem {
   id: string;
@@ -44,13 +52,43 @@ export interface DistillConflict {
 
 export interface DistillBundle {
   status: "idle" | "ready";
+  /** True when this was a peek: nothing was marked distilled and no conflict card was written. */
+  dryRun: boolean;
   generatedAt: string;
   exported: number;
   items: DistillItem[];
-  skipped: { id: string; reason: "saved_as_rule" | "accepted_default" | "conflict_card" }[];
+  skipped: { id: string; reason: "saved_as_rule" | "accepted_default" | "conflict_card" | "duplicate_conflict" }[];
   conflicts: DistillConflict[];
   errors: string[];
   instructions: string;
+}
+
+/**
+ * Append the run summary to `.switchboard/audit.jsonl` (JSONL). Only counts and card ids are
+ * written, never card text, feedback or a secret value. Best effort: an unwritable audit file is
+ * not allowed to fail the run, matching secret_run's audit behaviour.
+ */
+function appendAudit(root: string, b: DistillBundle): void {
+  const entry = {
+    ts: b.generatedAt,
+    action: "distill",
+    harness: "switchboard",
+    target: "inbox",
+    outcome: b.status === "ready" ? "ok" : "idle",
+    exported: b.exported,
+    distilled: b.items.length,
+    skipped: b.skipped.length,
+    conflicts: b.conflicts.length,
+    errors: b.errors.length,
+    items: b.items.map((i) => i.id),
+  };
+  try {
+    const path = homePaths(root).audit;
+    mkdirSync(dirname(path), { recursive: true });
+    appendFileSync(path, JSON.stringify(entry) + "\n");
+  } catch {
+    /* audit is best effort */
+  }
 }
 
 export const DISTILL_INSTRUCTIONS =
@@ -126,9 +164,11 @@ async function findConflict(sb: Switchboard, item: DistillItem) {
 }
 
 export async function distillInbox(sb: Switchboard, opts: { dryRun?: boolean } = {}): Promise<DistillBundle> {
-  const cards = sb.inbox.distillExport({ markDistilled: !opts.dryRun });
+  const dryRun = !!opts.dryRun;
+  const cards = sb.inbox.distillExport({ markDistilled: !dryRun });
   const bundle: DistillBundle = {
     status: cards.length ? "ready" : "idle",
+    dryRun,
     generatedAt: new Date().toISOString(),
     exported: cards.length,
     items: [],
@@ -143,13 +183,29 @@ export async function distillInbox(sb: Switchboard, opts: { dryRun?: boolean } =
     else if (c.decision === "1" && !c.feedback) bundle.skipped.push({ id: c.id, reason: "accepted_default" });
     else bundle.items.push(toItem(c));
   }
-  if (opts.dryRun) return bundle;
+  if (dryRun) {
+    // Peek: detect conflicts read-only so the proposed cards are visible, but write nothing.
+    for (const item of bundle.items) {
+      const hit = await findConflict(sb, item);
+      if (!hit) continue;
+      bundle.conflicts.push({ cardId: item.id, notePath: hit.notePath, question: item.question, memoryChoice: hit.memoryChoice, newChoice: item.chosen, conflictCardId: "" });
+    }
+    return bundle;
+  }
   for (const item of bundle.items) {
     const hit = await findConflict(sb, item);
     if (!hit) continue;
+    const title = clip(`Conflict: ${item.question}`, 100);
+    // Idempotency: never open a second conflict card for the same question while one is still open.
+    const existing = sb.inbox.list("open").find((c) => c.agent === DISTILL_AGENT && c.harness === "switchboard" && c.title === title);
+    if (existing) {
+      bundle.skipped.push({ id: item.id, reason: "duplicate_conflict" });
+      bundle.conflicts.push({ cardId: item.id, notePath: hit.notePath, question: item.question, memoryChoice: hit.memoryChoice, newChoice: item.chosen, conflictCardId: existing.id });
+      continue;
+    }
     try {
       const card = await sb.inboxSubmit({
-        title: clip(`Conflict: ${item.question}`, 100),
+        title,
         summary: clip(
           `A new decision disagrees with a saved rule. Rule (${hit.notePath}) says: ${clip(hit.memoryChoice, 120)}. ` +
             `Card ${item.id} chose: ${clip(item.chosen, 120)}.` +
@@ -168,6 +224,7 @@ export async function distillInbox(sb: Switchboard, opts: { dryRun?: boolean } =
       bundle.errors.push(`conflict card for ${item.id}: ${(e as Error).message}`);
     }
   }
+  appendAudit(sb.paths.root, bundle);
   return bundle;
 }
 

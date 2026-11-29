@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, appendFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, dirname, basename } from "node:path";
+import { join, basename } from "node:path";
 import { SecretSpec } from "./manifest.js";
 import { SecretStore } from "./secrets/store.js";
 import { Scrubber } from "./scrub.js";
+import { appendAudit } from "./audit.js";
 
 export const MAX_OUTPUT = 256 * 1024;
 
@@ -122,14 +123,12 @@ export function checkHttp(spec: SecretSpec, req: HttpRequest): URL {
   return u;
 }
 
-function audit(path: string | undefined, entry: Record<string, unknown>): void {
-  if (!path) return;
-  try {
-    mkdirSync(dirname(path), { recursive: true });
-    appendFileSync(path, JSON.stringify({ ts: new Date().toISOString(), ...entry }) + "\n", { mode: 0o600 });
-  } catch {
-    /* audit is best effort */
-  }
+function audit(ctx: RunContext, entry: Record<string, unknown>): void {
+  appendAudit(ctx.auditPath, {
+    action: "secret_run",
+    harness: ctx.harness ?? "unknown",
+    ...entry,
+  } as Parameters<typeof appendAudit>[1]);
 }
 
 export interface RunContext {
@@ -137,6 +136,8 @@ export interface RunContext {
   /** Scrubber over every secret value known to the server (defense in depth). */
   extraScrubValues?: string[];
   auditPath?: string;
+  /** Which harness invoked the secret; recorded on the audit entry. */
+  harness?: string;
   timeoutMs?: number;
 }
 
@@ -194,8 +195,10 @@ export async function runCommand(spec: SecretSpec, req: CommandRequest, ctx: Run
     const so = scrubber.scrub(result.out);
     const se = scrubber.scrub(result.err);
     const redactions = so.redactions + se.redactions;
-    audit(ctx.auditPath, {
-      tool: "secret_run", kind: "command", secret: spec.name, program: req.argv[0],
+    const ok = !result.timedOut && result.code === 0;
+    audit(ctx, {
+      outcome: ok ? "ok" : "error", target: spec.name, summary: `command ${req.argv[0]}`,
+      kind: "command", secret: spec.name, program: req.argv[0],
       exit: result.code, timed_out: result.timedOut, redactions,
     });
     return {
@@ -240,7 +243,10 @@ export async function runHttp(spec: SecretSpec, req: HttpRequest, ctx: RunContex
     body = `request failed: ${(e as Error).message}`;
   }
   const s = scrubber.scrub(body);
-  audit(ctx.auditPath, { tool: "secret_run", kind: "http", secret: spec.name, host: url.hostname, status, redactions: s.redactions });
+  audit(ctx, {
+    outcome: status >= 200 && status < 300 ? "ok" : "error", target: spec.name, summary: `http ${url.hostname}`,
+    kind: "http", secret: spec.name, host: url.hostname, status, redactions: s.redactions,
+  });
   return {
     ok: status >= 200 && status < 300,
     exit_code: null,

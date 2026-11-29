@@ -39,6 +39,7 @@
     mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>',
     clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     pin: '<path d="M9 4h6l-1 5 3 3v2H7v-2l3-3z"/><path d="M12 14v6"/>',
+    activity: '<path d="M3 12h4l2.5-7 4 14 2.5-7H21"/>',
   };
   function icon(name) { return '<span class="icon"><svg viewBox="0 0 24 24">' + (ICONS[name] || "") + "</svg></span>"; }
   function hydrateIcons(root) {
@@ -158,6 +159,7 @@
     { id: "skills", label: "Skills", icon: "skills" },
     { id: "secrets", label: "Secrets", icon: "secrets" },
     { id: "harnesses", label: "Harnesses", icon: "harness" },
+    { id: "activity", label: "Activity", icon: "activity" },
   ];
   var counts = {};
   function renderNav() {
@@ -863,11 +865,115 @@
       };
     });
   }
+  // activity / audit log
+  var auditState = { action: "", outcome: "", q: "", limit: 100, offset: 0, open: {} };
+  var OUTCOME_KIND = { ok: "ok", denied: "warn", error: "err" };
+  function auditElapsed(iso) {
+    var t = Date.parse(iso);
+    if (isNaN(t)) return String(iso || "");
+    var s = Math.max(0, (Date.now() - t) / 1000);
+    if (s < 90) return "just now";
+    if (s < 5400) return Math.round(s / 60) + "m ago";
+    if (s < 129600) return Math.round(s / 3600) + "h ago";
+    return Math.round(s / 86400) + "d ago";
+  }
+  function auditChip(label, kind, attr, value) {
+    var on = auditState[attr] === value;
+    return '<button class="chip' + (kind ? " " + kind : "") + (on ? " on" : "") + '" data-' + attr + '="' + esc(value) + '">' + esc(label) + "</button>";
+  }
+  function viewAudit() {
+    setPage("Activity", '<button class="btn" id="audit-refresh">' + icon("refresh") + "<span>Refresh</span></button>");
+    $("#audit-refresh").onclick = function () { auditState.offset = 0; renderAudit(); };
+    view.innerHTML =
+      '<div class="stack" id="audit-root">' +
+      '<div class="card"><div class="card-head audit-filters">' +
+      '<input type="search" id="audit-q" placeholder="Search action, target, summary" value="' + esc(auditState.q) + '">' +
+      '<div class="chips" id="audit-outcomes"></div>' +
+      '</div><div class="card-body audit-actions" id="audit-actions"></div></div>' +
+      '<div class="stats" id="audit-stats"></div>' +
+      '<div class="card"><div class="card-head"><h3>Timeline</h3><span class="sub" id="audit-count"></span><div class="right" id="audit-pager"></div></div>' +
+      '<div id="audit-table"></div></div>' +
+      "</div>";
+    var t;
+    $("#audit-q").addEventListener("input", function (e) {
+      auditState.q = e.target.value; auditState.offset = 0;
+      clearTimeout(t); t = setTimeout(renderAudit, 180);
+    });
+    return renderAudit();
+  }
+  function renderAudit() {
+    var qs = [];
+    if (auditState.action) qs.push("action=" + encodeURIComponent(auditState.action));
+    if (auditState.outcome) qs.push("outcome=" + encodeURIComponent(auditState.outcome));
+    if (auditState.q) qs.push("q=" + encodeURIComponent(auditState.q));
+    qs.push("limit=" + auditState.limit, "offset=" + auditState.offset);
+    return Promise.all([
+      api("GET", "/api/audit?" + qs.join("&")),
+      api("GET", "/api/audit?limit=1"),
+    ]).then(function (res) {
+      var data = res[0], all = res[1];
+      var root = $("#audit-root"); if (!root) return;
+      var s = data.summary, totals = all.summary;
+      var ok = s.byOutcome.ok || 0, denied = s.byOutcome.denied || 0, err = s.byOutcome.error || 0;
+      $("#audit-stats").innerHTML =
+        '<div class="stat"><div class="label">Events</div><div class="value">' + data.total + "</div></div>" +
+        '<div class="stat"><div class="label">OK</div><div class="value">' + ok + "</div></div>" +
+        '<div class="stat"><div class="label">Denied</div><div class="value">' + denied + "</div></div>" +
+        '<div class="stat"><div class="label">Errors</div><div class="value">' + err + "</div></div>" +
+        '<div class="stat"><div class="label">Actions tracked</div><div class="value">' + Object.keys(totals.byAction).length + "</div></div>" +
+        '<div class="stat"><div class="label">All logged</div><div class="value">' + (totals.byOutcome.ok || 0) + (totals.byOutcome.denied || 0) + (totals.byOutcome.error || 0) + "</div></div>";
+      var actions = Object.keys(totals.byAction).sort();
+      $("#audit-actions").innerHTML =
+        auditChip("All actions", "", "action", "") +
+        actions.map(function (a) { return auditChip(a + "  " + totals.byAction[a], "", "action", a); }).join("");
+      $("#audit-outcomes").innerHTML =
+        auditChip("All", "", "outcome", "") +
+        ["ok", "denied", "error"].map(function (o) { return auditChip(o + "  " + (totals.byOutcome[o] || 0), OUTCOME_KIND[o], "outcome", o); }).join("");
+      $$(".chip[data-action]", $("#audit-actions")).forEach(function (b) {
+        b.onclick = function () { auditState.action = b.getAttribute("data-action"); auditState.offset = 0; renderAudit(); };
+      });
+      $$(".chip[data-outcome]", $("#audit-outcomes")).forEach(function (b) {
+        b.onclick = function () { auditState.outcome = b.getAttribute("data-outcome"); auditState.offset = 0; renderAudit(); };
+      });
+      $("#audit-count").textContent = data.total
+        ? "showing " + (data.offset + 1) + " to " + (data.offset + data.entries.length) + " of " + data.total
+        : "no matching events";
+      $("#audit-pager").innerHTML =
+        (auditState.offset > 0 ? '<button class="btn sm" id="audit-prev">Newer</button>' : "") +
+        (auditState.offset + data.limit < data.total ? '<button class="btn sm" id="audit-next">Older</button>' : "");
+      var prev = $("#audit-prev"), next = $("#audit-next");
+      if (prev) prev.onclick = function () { auditState.offset = Math.max(0, auditState.offset - auditState.limit); renderAudit(); };
+      if (next) next.onclick = function () { auditState.offset += auditState.limit; renderAudit(); };
+      if (!data.entries.length) { $("#audit-table").innerHTML = '<div class="empty">No activity yet. Agent tool calls (memory, skills, secrets, inbox) show up here.</div>'; return; }
+      $("#audit-table").innerHTML = '<table class="tbl audit-tbl"><thead><tr><th>When</th><th>Action</th><th>Harness</th><th>Target</th><th>Outcome</th><th>Summary</th></tr></thead><tbody>' +
+        data.entries.map(function (e, i) {
+          var key = auditState.offset + ":" + i;
+          var open = auditState.open[key];
+          return '<tr class="clickable" data-row="' + i + '">' +
+            '<td class="mono small" title="' + esc(e.ts) + '">' + esc(auditElapsed(e.ts)) + "</td>" +
+            '<td><span class="tag">' + esc(e.action) + "</span></td>" +
+            '<td class="small mono">' + esc(e.harness || "-") + "</td>" +
+            '<td class="small mono">' + esc(e.target || "-") + "</td>" +
+            "<td>" + pill(e.outcome, OUTCOME_KIND[e.outcome] || "") + "</td>" +
+            '<td class="small">' + esc(e.summary || "") + "</td></tr>" +
+            '<tr class="audit-detail" data-detail="' + i + '"' + (open ? "" : " hidden") + '><td colspan="6"><pre class="log">' + esc(JSON.stringify(e, null, 2)) + "</pre></td></tr>";
+        }).join("") + "</tbody></table>";
+      $$("tr[data-row]", $("#audit-table")).forEach(function (tr) {
+        tr.onclick = function () {
+          var i = tr.getAttribute("data-row");
+          var key = auditState.offset + ":" + i;
+          var d = $('tr[data-detail="' + i + '"]', $("#audit-table"));
+          auditState.open[key] = d.hidden;
+          d.hidden = !d.hidden;
+        };
+      });
+    }).catch(fail);
+  }
 
   function render() {
     renderNav();
     var r = route();
-    var fn = { inbox: viewInbox, todos: viewTodos, dashboard: viewDashboard, memory: viewMemory, handoffs: viewHandoffs, skills: viewSkills, secrets: viewSecrets, harnesses: viewHarnesses }[r.section];
+    var fn = { inbox: viewInbox, todos: viewTodos, dashboard: viewDashboard, memory: viewMemory, handoffs: viewHandoffs, skills: viewSkills, secrets: viewSecrets, harnesses: viewHarnesses, activity: viewAudit }[r.section];
     view.scrollTop = 0;
     Promise.resolve(fn(r.arg)).catch(function (e) {
       if (e.status === 401) view.innerHTML = '<div class="card content-narrow"><div class="empty">This page needs the token. Open the URL printed by <span class="mono">switchboard ui</span>.</div></div>';

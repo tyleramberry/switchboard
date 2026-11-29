@@ -38,7 +38,6 @@ Usage:
       snooze <id> --until 2h|tomorrow|ISO
       poll [--harness H] [--agent A] [--ack]
       distill-export [--mark-distilled]
-<<<<<<< HEAD
   switchboard sync [status|pull|push|run|init-remote <url>] [--message M] [--json]
       keep Home (memory, skills) in lockstep across Macs over a git remote
   switchboard delegate <command> [--json]   cross-harness delegation (Chief of Staff)

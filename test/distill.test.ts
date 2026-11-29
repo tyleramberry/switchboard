@@ -164,7 +164,7 @@ test("the distill script exits 0 with an idle JSON bundle on an empty Home", () 
 });
 
 test(
-  "dryRun reports proposed conflicts but opens no card, marks nothing, and writes no audit",
+  "dryRun reports proposed conflicts but opens no card, marks nothing, and writes no distill audit",
   withHome(async (sb, root) => {
     const old = await sb.inboxSubmit({ ...base, title: "Pick a header font", options: ["Geist (Recommended)", "Inter"] });
     await sb.inboxDecide(old.id, { decision: "1", saveRule: true });
@@ -179,7 +179,13 @@ test(
     assert.equal(r.conflicts[0].conflictCardId, "", "nothing opened in a dry run");
     assert.equal(sb.inbox.list("open").length, 0, "no conflict card opened");
     assert.equal(sb.inbox.list("resolved").length, 2, "no card marked distilled");
-    assert.equal(existsSync(join(root, ".switchboard", "audit.jsonl")), false, "dry run writes no audit");
+    // The audit log is a global Sprint 6 feature: the inbox actions above are logged, but a dry
+    // run must never append a `distill` line of its own.
+    const path = join(root, ".switchboard", "audit.jsonl");
+    if (existsSync(path)) {
+      const actions = readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l).action);
+      assert.equal(actions.includes("distill"), false, "dry run writes no distill audit line");
+    }
   }),
 );
 
@@ -191,21 +197,24 @@ test(
     const r = await distillInbox(sb);
     assert.equal(r.status, "ready");
     const path = join(root, ".switchboard", "audit.jsonl");
-    const lines = readFileSync(path, "utf8").trim().split("\n");
-    assert.equal(lines.length, 1, "exactly one audit line");
-    const e = JSON.parse(lines[0]);
-    assert.equal(e.action, "distill");
+    // The audit log now also records the inbox_submit/inbox_decide actions above, so isolate the
+    // distill lines rather than assuming the whole file is distill-only.
+    const distillLines = () =>
+      readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.action === "distill");
+    const first = distillLines();
+    assert.equal(first.length, 1, "exactly one distill audit line");
+    const e = first[0];
     assert.equal(e.outcome, "ok");
     assert.equal(e.exported, 1);
     assert.equal(e.distilled, 1);
     assert.deepEqual(e.items, [c.id]);
-    assert.ok(!lines[0].includes("Netlify"), "no card text in the audit line");
+    assert.ok(!JSON.stringify(e).includes("Netlify"), "no card text in the audit line");
 
     // an idle run still records an idle line
     await distillInbox(sb);
-    const after = readFileSync(path, "utf8").trim().split("\n");
+    const after = distillLines();
     assert.equal(after.length, 2);
-    assert.equal(JSON.parse(after[1]).outcome, "idle");
+    assert.equal(after[1].outcome, "idle");
   }),
 );
 

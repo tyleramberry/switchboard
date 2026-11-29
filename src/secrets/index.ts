@@ -15,7 +15,7 @@ export function createStore(kind: string = "keychain", env: NodeJS.ProcessEnv = 
     case "keychain":
       return new KeychainStore(env.SWITCHBOARD_KEYCHAIN || undefined);
     case "1password":
-      return new OnePasswordStore();
+      return new OnePasswordStore({ env });
     default:
       throw new Error(`unknown secret store: ${kind}`);
   }

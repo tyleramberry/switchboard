@@ -7,6 +7,7 @@
  * only looks at names, programs, regexes, hosts and pin state.
  */
 import { Manifest, SecretSpec, loadManifest, ManifestError } from "./manifest.js";
+import { opNotFoundMessage, resolveOpBin } from "./secrets/onepassword.js";
 
 export type Severity = "error" | "warning" | "info";
 
@@ -38,9 +39,67 @@ function base(program: string): string {
   return program.split("/").pop() ?? program;
 }
 
-function lintSecret(s: SecretSpec): DoctorFinding[] {
+/** op://vault/item/field (field optional). */
+const OP_URI_RE = /^op:\/\/[^/]+\/[^/]+(?:\/[^/]+)?$/;
+
+/**
+ * Static checks for `store: 1password` entries. NEVER reads a value: it only
+ * resolves the `op` binary and validates the vault/item/field reference shape.
+ */
+function lintOnePassword(s: SecretSpec, env: NodeJS.ProcessEnv): DoctorFinding[] {
+  if (s.store !== "1password") return [];
+  const label = s.name;
+  const out: DoctorFinding[] = [];
+  if (!resolveOpBin(env)) {
+    out.push({
+      severity: "error",
+      secret: label,
+      message: opNotFoundMessage(env),
+      hint: "install the 1Password CLI, or set SWITCHBOARD_OP_BIN to its full path (doctor only checks availability; it never reads a value)",
+    });
+  }
+  const account = (s.account ?? "").trim();
+  if (!account) {
+    out.push({
+      severity: "error",
+      secret: label,
+      message: "1password entry has no account (item name or op:// reference)",
+      hint: "set `account` to the 1Password item name, or a full op://vault/item/field reference",
+    });
+  } else if (account.startsWith("op://")) {
+    if (!OP_URI_RE.test(account)) {
+      out.push({
+        severity: "warning",
+        secret: label,
+        message: `account '${account}' is not a valid op://vault/item/field reference`,
+        hint: "use op://<vault>/<item>/<field> (vault and item required, field recommended)",
+      });
+    }
+  } else {
+    if (account.includes("/")) {
+      out.push({
+        severity: "warning",
+        secret: label,
+        message: `account '${account}' contains '/', which is not valid in an item name`,
+        hint: "for an explicit field, use a full op://vault/item/field reference instead",
+      });
+    }
+    if (!(s.service ?? "").trim()) {
+      out.push({
+        severity: "info",
+        secret: label,
+        message: "no service (vault) set; reads default to the Switchboard vault",
+        hint: "name the vault explicitly so a rename cannot silently break reads",
+      });
+    }
+  }
+  return out;
+}
+
+function lintSecret(s: SecretSpec, env: NodeJS.ProcessEnv): DoctorFinding[] {
   const out: DoctorFinding[] = [];
   const label = s.name;
+  out.push(...lintOnePassword(s, env));
 
   if (!s.purpose.trim()) {
     out.push({ severity: "info", secret: label, message: "no purpose text", hint: "add a one-line purpose so future-you knows what this is for" });
@@ -80,9 +139,9 @@ function lintSecret(s: SecretSpec): DoctorFinding[] {
 }
 
 /** Lint a parsed manifest (values never involved). */
-export function lintManifest(m: Manifest): DoctorFinding[] {
+export function lintManifest(m: Manifest, env: NodeJS.ProcessEnv = process.env): DoctorFinding[] {
   const out: DoctorFinding[] = [];
-  for (const s of m.secrets) out.push(...lintSecret(s));
+  for (const s of m.secrets) out.push(...lintSecret(s, env));
   if (!m.secrets.length) {
     out.push({ severity: "info", message: "no secrets declared", hint: "add entries to secrets.manifest.yaml, then `switchboard pin`" });
   }
@@ -94,10 +153,10 @@ export function lintManifest(m: Manifest): DoctorFinding[] {
  * single error when the manifest cannot be loaded (bad YAML, tampered pin). Shared by the CLI
  * and the web UI so both report the same thing.
  */
-export function runDoctor(manifestPath: string): DoctorFinding[] {
+export function runDoctor(manifestPath: string, env: NodeJS.ProcessEnv = process.env): DoctorFinding[] {
   try {
     const m = loadManifest(manifestPath);
-    return [...lintManifest(m), ...m.warnings.map((w) => ({ severity: "warning" as const, message: w, hint: "" }))];
+    return [...lintManifest(m, env), ...m.warnings.map((w) => ({ severity: "warning" as const, message: w, hint: "" }))];
   } catch (e) {
     if (e instanceof ManifestError) {
       return [{ severity: "error", message: `manifest not loadable: ${e.message}`, hint: "fix or re-pin the manifest (`switchboard pin`) before any secret can be used" }];

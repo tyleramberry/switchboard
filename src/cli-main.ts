@@ -18,7 +18,7 @@ Usage:
       --dry-run              print the diff, change nothing
       --config-dir <dir>     target config dir (default: the harness's own, e.g. ~/.hermes)
   switchboard secret list                  names, purposes, present?  (never values)
-  switchboard secret set <NAME>            store a value read from stdin into the Keychain
+  switchboard secret set <NAME>            store a value read from stdin (keychain or 1password backend)
   switchboard secret delete <NAME>
   switchboard pin                          pin the secrets manifest (sha256); tampering then fails closed
   switchboard doctor                       lint the secrets manifest (over-broad allowlists, interpreters, pin state)

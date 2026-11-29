@@ -30,6 +30,7 @@ import { InboxError, InboxView, ARTIFACT_MIME } from "../inbox.js";
 import { SKILL_NAME } from "../skills.js";
 import { PolicyError } from "../secret-run.js";
 import { TOKEN_PATTERNS, REDACTED, Scrubber } from "../scrub.js";
+import { readAudit } from "../audit.js";
 
 export interface UiOptions {
   root: string;
@@ -223,6 +224,12 @@ export class UiApi {
       },
       attention,
     };
+  }
+
+  // ---------------- activity / audit log ----------------
+  /** Scrubbed by the response scrubber in startUi(): no string returned here can hold a value. */
+  auditList(filter: { action?: string; outcome?: string; harness?: string; q?: string; limit?: number; offset?: number }) {
+    return readAudit(this.sb.paths.audit, filter);
   }
 
   // ---------------- inbox ----------------
@@ -624,6 +631,21 @@ export async function startUi(opts: UiOptions): Promise<UiHandle> {
     if (is("GET", "/api/dashboard")) return [200, await api.dashboard()];
     if (is("GET", "/api/git")) return [200, gitStatus(api.sb.paths.root)];
     if (is("POST", "/api/commit")) return [200, api.commit((await readJson(req)).message)];
+
+    if (is("GET", "/api/audit")) {
+      const num = (k: string) => (q(k) === "" ? undefined : Number(q(k)));
+      return [
+        200,
+        api.auditList({
+          action: q("action") || undefined,
+          outcome: q("outcome") || undefined,
+          harness: q("harness") || undefined,
+          q: q("q") || undefined,
+          limit: num("limit"),
+          offset: num("offset"),
+        }),
+      ];
+    }
 
     if (is("GET", "/api/inbox")) return [200, api.inboxList(q("view"), q("harness") || undefined)];
     if (seg[1] === "inbox" && seg.length === 4 && m === "POST") {

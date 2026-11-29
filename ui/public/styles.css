@@ -304,3 +304,25 @@ html.embed .ib-card { padding: 16px 16px 14px; }
   .split, .grid-2, .form-grid { grid-template-columns: 1fr; }
   .stats { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* ---- Activity / audit log ---- */
+.audit-filters { gap: 8px; flex-wrap: wrap; }
+.audit-filters input { max-width: 300px; margin-left: auto; }
+.audit-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.chip {
+  font: inherit; font-size: 12px; line-height: 1;
+  padding: 5px 10px; border-radius: 999px; cursor: pointer;
+  color: var(--text-2); background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+.chip:hover { border-color: var(--border-strong); color: var(--text); }
+.chip.on { color: var(--text); background: var(--surface); border-color: var(--border-strong); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.chip.ok.on { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, var(--border)); }
+.chip.warn.on { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); }
+.chip.err.on { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); }
+.audit-tbl td { font-size: 12.5px; }
+.audit-tbl td, .audit-tbl th { white-space: nowrap; }
+.audit-tbl td:nth-child(6) { white-space: normal; }
+.audit-detail td { padding: 0 16px 12px; background: var(--surface-2); }
+.audit-detail pre.log { max-height: 260px; }

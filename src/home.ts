@@ -17,6 +17,8 @@ export interface HomePaths {
   inboxArtifacts: string;
   /** SQLite cross-harness delegation queue. */
   delegationsDb: string;
+  /** SQLite MySI benchmark suites, runs, outputs and ratings. */
+  mysiDb: string;
 }
 
 export function resolveHome(env: NodeJS.ProcessEnv = process.env): string {
@@ -38,6 +40,7 @@ export function homePaths(root: string): HomePaths {
     inboxDb: join(root, ".switchboard", "inbox.db"),
     inboxArtifacts: join(root, ".switchboard", "inbox-artifacts"),
     delegationsDb: join(root, ".switchboard", "delegations.db"),
+    mysiDb: join(root, ".switchboard", "mysi.db"),
   };
 }
 
@@ -167,6 +170,32 @@ Statuses: \`queued\`, \`running\`, \`completed\`, \`failed\`, \`timed_out\`, \`c
 A missing harness CLI fails fast with an actionable error instead of hanging.
 `;
 
+export const MYSI_SKILL = `---
+name: switchboard-mysi
+description: Use when benchmarking models on your own tasks. Create a suite, run it, blind-rate, rank.
+---
+
+# Switchboard MySI
+
+MySI is personal model benchmarking (MSB 341 Decision 009). Shell only, no MCP schema needed
+mid-task; the \`switchboard mysi\` CLI and \`mysi_*\` MCP tools both work.
+
+1. Create a suite from real tasks (2 or more models; defaults are gpt-5, claude-sonnet, gemini-2.5-pro):
+   \`switchboard mysi suite-create --name "Dec 009" --task "<prompt>" --task "<prompt 2>" --model openai/gpt-5 --model anthropic/claude-sonnet --json\`
+   List what you already have with \`switchboard mysi suite-list --json\`.
+2. Run it. \`mock\` is offline and free (the default); \`openrouter\` / \`nous\` call real models with a manifest key:
+   \`switchboard mysi run <suiteId> [--mode mock|openrouter|nous] --json\`
+3. Read the blind outputs. Prompts, responses and labels only, model ids are hidden:
+   \`switchboard mysi show <runId> --json\`
+4. Rate one task by its blind label:
+   \`switchboard mysi rate <runId> --task <taskId> --winner "Model B" --notes "clearer" --json\`
+5. Rank. This reveals which model sits behind each label; \`--save-memory\` writes a \`benchmark\` note:
+   \`switchboard mysi rank <runId> [--save-memory] --json\`
+
+Ties break by lower estimated cost, then faster latency. Never paste a secret into a prompt:
+a suite with a stored secret value (or a credential pattern) is refused.
+`;
+
 export interface InitResult {
   root: string;
   created: string[];
@@ -206,5 +235,7 @@ export function initHome(root: string): InitResult {
   file(join(p.skills, "switchboard-inbox", "SKILL.md"), INBOX_SKILL);
   dir(join(p.skills, "switchboard-delegate"));
   file(join(p.skills, "switchboard-delegate", "SKILL.md"), DELEGATE_SKILL);
+  dir(join(p.skills, "switchboard-mysi"));
+  file(join(p.skills, "switchboard-mysi", "SKILL.md"), MYSI_SKILL);
   return { root, created, existing };
 }

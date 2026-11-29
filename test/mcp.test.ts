@@ -23,11 +23,14 @@ after(async () => {
   kc?.cleanup();
 });
 
-test("server exposes the core tools (and no inbox/todo/sync MCP tools)", async () => {
+test("server exposes the baseline tools plus the Sprint 6 mid-turn tools (and no inbox/todo/sync MCP tools)", async () => {
   const { tools } = await c.client.listTools();
   const names = tools.map((t) => t.name);
   for (const t of ["memory_read", "memory_search", "memory_write", "secret_list", "secret_run", "skill_get", "skill_list"]) {
     assert.ok(names.includes(t), `missing core tool ${t}`);
+  }
+  for (const t of ["delegate_send", "delegate_status", "delegate_result", "mysi_suite_list", "mysi_run", "mysi_rank"]) {
+    assert.ok(names.includes(t), `missing Sprint 6 tool ${t}`);
   }
   assert.equal(names.some((n) => n.includes("inbox")), false);
   assert.equal(names.some((n) => n.includes("todo")), false);

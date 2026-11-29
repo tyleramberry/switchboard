@@ -9,6 +9,7 @@ import { HARNESSES, runSetup } from "./installers/index.js";
 import { InboxCard, InboxView } from "./inbox.js";
 import { syncCli } from "./sync.js";
 import { delegateCli } from "./delegate.js";
+import { mysiCli } from "./mysi.js";
 
 const USAGE = `switchboard ${VERSION}
 
@@ -43,6 +44,14 @@ Usage:
              [--timeout S] [--save-handoff]
       list [--to H] [--from H] [--status S] [--limit N]
       status <id> | result <id> | cancel <id>
+  switchboard mysi <command> [--json]       personal model benchmarking (MSB 341 Decision 009)
+      suite-create --name N --task "prompt" [--task "prompt" ...] [--model M ...]
+                   [--description D] [--rubric R]
+      suite-list
+      run <suiteId> [--mode mock|openrouter|nous] [--save-memory]
+      show <runId>                          blind labels only; model ids are hidden
+      rate <runId> --task <taskId> --winner "Model A" [--notes "why"]
+      rank <runId> [--save-memory]
 `;
 
 function flag(args: string[], name: string): string | undefined {
@@ -250,6 +259,8 @@ export async function main(argv: string[]): Promise<number> {
         return await syncCli(root, args);
       case "delegate":
         return await delegateCli(root, args);
+      case "mysi":
+        return await mysiCli(root, args);
       case "search": {
         const sb = new Switchboard({ root });
         console.log(JSON.stringify(sb.memory.search(args.join(" ")), null, 2));

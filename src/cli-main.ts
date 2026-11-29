@@ -7,6 +7,7 @@ import { createStore } from "./secrets/index.js";
 import { serveStdio, Switchboard, VERSION } from "./server.js";
 import { HARNESSES, runSetup } from "./installers/index.js";
 import { InboxCard, InboxView } from "./inbox.js";
+import { todoCli } from "./todos.js";
 
 const USAGE = `switchboard ${VERSION}
 
@@ -34,6 +35,15 @@ Usage:
       snooze <id> --until 2h|tomorrow|ISO
       poll [--harness H] [--agent A] [--ack]
       distill-export [--mark-distilled]
+  switchboard todo <command> [--json]      personal + agent to-do list (CLI only, no MCP tools)
+      add --title T [--desc D] [--project P] [--section S] [--owner personal|agent]
+             [--assignee A] [--priority p0|p1|p2|p3] [--due YYYY-MM-DD]
+      list [--owner ...] [--assignee ...] [--project ...] [--status ...] [--section ...] [--q ...]
+      show <id>
+      update <id> [--status ...] [--assignee ...] [--priority ...] [--section ...] [--title ...] [--desc ...]
+      complete <id> [--note "..."]
+      comment <id> --author A --body B
+      delete <id>
 `;
 
 function flag(args: string[], name: string): string | undefined {
@@ -237,6 +247,8 @@ export async function main(argv: string[]): Promise<number> {
       }
       case "inbox":
         return await inbox(root, args);
+      case "todo":
+        return await todoCli(root, args);
       case "search": {
         const sb = new Switchboard({ root });
         console.log(JSON.stringify(sb.memory.search(args.join(" ")), null, 2));

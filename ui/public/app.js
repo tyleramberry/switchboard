@@ -151,6 +151,7 @@
   // ---------- nav ----------
   var SECTIONS = [
     { id: "inbox", label: "Inbox", icon: "inbox" },
+    { id: "todos", label: "Tasks", icon: "check" },
     { id: "dashboard", label: "Dashboard", icon: "dashboard" },
     { id: "memory", label: "Memory", icon: "memory" },
     { id: "handoffs", label: "Handoffs", icon: "handoff" },
@@ -618,10 +619,255 @@
     });
   }
 
+  // ---------- tasks: personal + agent to-do list (Asana-style) ----------
+  // Tyler's personal tasks stay with him; agent tasks are assigned to teammate agents that
+  // claim, comment, and check them off. No two-way Asana sync: this is the native store.
+  var td = { owner: "all", assignee: "", project: "", status: "", q: "", group: "section", selected: "", data: null, all: [] };
+  var TDPRIO = { p0: "err", p1: "warn", p2: "", p3: "" };
+  var TD_STATUS = ["todo", "in_progress", "blocked", "done"];
+  var TD_STATUS_LABEL = { todo: "To do", in_progress: "In progress", blocked: "Blocked", done: "Done" };
+  var TD_AGENTS = ["hermes", "claude-code", "codex", "grokbot", "buzz", "backend-dev", "frontend-dev", "qa-tester", "pm"];
+
+  function tdQuery() {
+    var qs = [];
+    if (td.owner !== "all") qs.push("owner=" + encodeURIComponent(td.owner));
+    if (td.assignee) qs.push("assignee=" + encodeURIComponent(td.assignee));
+    if (td.project) qs.push("project=" + encodeURIComponent(td.project));
+    if (td.status) qs.push("status=" + encodeURIComponent(td.status));
+    if (td.q) qs.push("q=" + encodeURIComponent(td.q));
+    return qs.length ? "?" + qs.join("&") : "";
+  }
+  function tdOpenCount() {
+    if (!td.data) return 0;
+    var s = td.data.summary.byStatus || {};
+    return (s.todo || 0) + (s.in_progress || 0) + (s.blocked || 0);
+  }
+  function tdOptionList(current, values, allLabel) {
+    var seen = {}, out = ["<option value=\"\">" + esc(allLabel) + "</option>"];
+    values.concat(current ? [current] : []).forEach(function (v) {
+      if (!v || seen[v]) return; seen[v] = 1;
+      out.push("<option" + (v === current ? " selected" : "") + ">" + esc(v) + "</option>");
+    });
+    return out.join("");
+  }
+  function tdDueHtml(t) {
+    if (!t.dueDate) return "";
+    var today = new Date(); today.setHours(0, 0, 0, 0);
+    var d = new Date(t.dueDate + "T00:00:00");
+    var kind = d.getTime() < today.getTime() ? "overdue" : d.getTime() === today.getTime() ? "today" : "";
+    return '<span class="td-due ' + kind + '">' + esc(t.dueDate) + "</span>";
+  }
+  function tdRow(t) {
+    var done = t.status === "done";
+    return '<div class="td-row' + (done ? " done" : "") + (t.id === td.selected ? " active" : "") + '" data-id="' + esc(t.id) + '">' +
+      '<button class="td-check' + (done ? " on" : "") + '" data-check="' + esc(t.id) + '" data-done="' + done + '" title="' + (done ? "Reopen" : "Complete") + '">' + (done ? icon("check") : "") + "</button>" +
+      '<div class="td-main"><div class="td-title">' + esc(t.title) + (t.description ? '<span class="td-note-dot" title="has notes"></span>' : "") + "</div>" +
+      '<div class="td-meta">' + pill(t.priority.toUpperCase(), TDPRIO[t.priority]) +
+      '<span class="td-assignee' + (t.ownerType === "agent" ? " agent" : "") + '">' + esc(t.assignee) + "</span>" +
+      (t.project && t.project !== "General" ? '<span class="tag">' + esc(t.project) + "</span>" : "") +
+      (t.status === "blocked" ? pill("blocked", "err") : t.status === "in_progress" ? pill("in progress", "warn") : "") +
+      tdDueHtml(t) + "</div></div></div>";
+  }
+  function tdGroups(list) {
+    var key = td.group === "project" ? "project" : "section";
+    var order = [], by = {};
+    list.forEach(function (t) {
+      var k = t[key] || (key === "project" ? "General" : "Today");
+      if (!by[k]) { by[k] = []; order.push(k); }
+      by[k].push(t);
+    });
+    return order.map(function (k) {
+      return '<div class="td-group"><div class="td-group-head"><span>' + esc(k) + '</span><span class="faint small">' + by[k].length + "</span></div>" + by[k].map(tdRow).join("") + "</div>";
+    }).join("");
+  }
+  function viewTodos() {
+    headerWithCommit("Tasks",
+      '<div class="seg" id="td-seg"><button data-v="all">All</button><button data-v="personal">Personal</button><button data-v="agent">Agent teammates</button></div>' +
+      '<button class="btn primary" id="td-new">' + icon("plus") + "<span>New task</span></button>");
+    $$("#td-seg button").forEach(function (b) {
+      b.classList.toggle("on", b.getAttribute("data-v") === td.owner);
+      b.onclick = function () { td.owner = b.getAttribute("data-v"); td.selected = ""; render(); };
+    });
+    $("#td-new").onclick = function () { openTodoForm(null); };
+    view.innerHTML =
+      '<div class="td">' +
+      '<div class="td-bar card"><div class="td-add">' +
+      '<input type="text" id="td-quick" placeholder="Add a task and press Enter" autocomplete="off">' +
+      '<select id="td-add-owner"><option value="personal">Personal (Tyler)</option><option value="agent">Agent teammate</option></select>' +
+      '<input type="text" id="td-add-assignee" placeholder="assignee" value="hermes" disabled>' +
+      '<button class="btn primary" id="td-quick-add">' + icon("plus") + "<span>Add</span></button></div>" +
+      '<div class="td-filters">' +
+      '<input type="search" id="td-q" placeholder="Search tasks" value="' + esc(td.q) + '">' +
+      '<select id="td-f-status">' + ["", "todo", "in_progress", "blocked", "done"].map(function (s) { return '<option value="' + s + '"' + (s === td.status ? " selected" : "") + ">" + (s ? TD_STATUS_LABEL[s] : "All statuses") + "</option>"; }).join("") + "</select>" +
+      '<select id="td-f-assignee"></select>' +
+      '<select id="td-f-project"></select>' +
+      '<div class="seg" id="td-group"><button data-v="section">Section</button><button data-v="project">Project</button></div>' +
+      "</div></div>" +
+      '<div class="split"><div id="td-list" class="card sticky"><div class="faint" style="padding:16px">Loading</div></div><div id="td-detail"></div></div></div>';
+    $$("#td-group button").forEach(function (b) { b.classList.toggle("on", b.getAttribute("data-v") === td.group); b.onclick = function () { td.group = b.getAttribute("data-v"); $$("#td-group button").forEach(function (x) { x.classList.toggle("on", x === b); }); renderTodoList(); }; });
+    $("#td-add-owner").onchange = function () { var agent = this.value === "agent"; $("#td-add-assignee").disabled = !agent; if (agent) $("#td-add-assignee").focus(); };
+    $("#td-quick-add").onclick = tdQuickAdd;
+    $("#td-quick").addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); tdQuickAdd(); } });
+    var dt;
+    $("#td-q").addEventListener("input", function (e) { td.q = e.target.value; clearTimeout(dt); dt = setTimeout(loadTodos, 160); });
+    $("#td-f-status").onchange = function (e) { td.status = e.target.value; loadTodos(); };
+    $("#td-f-assignee").onchange = function (e) { td.assignee = e.target.value; loadTodos(); };
+    $("#td-f-project").onchange = function (e) { td.project = e.target.value; loadTodos(); };
+    return loadTodos();
+  }
+  function loadTodos() {
+    return Promise.all([
+      api("GET", "/api/todos?limit=500").then(function (r) { td.all = r.todos; }),
+      api("GET", "/api/todos" + tdQuery()).then(function (r) { td.data = r; }),
+    ]).then(function () {
+      counts.todos = (td.data.summary.byStatus.todo || 0) + (td.data.summary.byStatus.in_progress || 0) + (td.data.summary.byStatus.blocked || 0);
+      renderNav();
+      tdFillOptions();
+      renderTodoList();
+      renderTodoDetail();
+    }).catch(fail);
+  }
+  function tdFillOptions() {
+    var seenA = {}, seenP = {};
+    TD_AGENTS.forEach(function (a) { seenA[a] = 1; });
+    td.all.forEach(function (t) { seenA[t.assignee] = 1; seenP[t.project] = 1; });
+    var a = $("#td-f-assignee"), p = $("#td-f-project");
+    if (a) a.innerHTML = tdOptionList(td.assignee, Object.keys(seenA).sort(), "Anyone");
+    if (p) p.innerHTML = tdOptionList(td.project, Object.keys(seenP).sort(), "All projects");
+  }
+  function renderTodoList() {
+    var el = $("#td-list");
+    if (!el) return;
+    if (!td.data || !td.data.todos.length) {
+      el.innerHTML = '<div class="empty">' + (td.q || td.assignee || td.project || td.status || td.owner !== "all" ? "No tasks match." : "No tasks yet. Add one above.") + "</div>";
+      return;
+    }
+    el.innerHTML = tdGroups(td.data.todos);
+    $$(".td-row", el).forEach(function (row) {
+      row.onclick = function (e) {
+        if (e.target.closest("[data-check]")) return;
+        td.selected = row.getAttribute("data-id");
+        $$(".td-row", el).forEach(function (r) { r.classList.toggle("active", r === row); });
+        renderTodoDetail();
+      };
+    });
+    $$("[data-check]", el).forEach(function (b) {
+      b.onclick = function (e) { e.stopPropagation(); tdToggle(b.getAttribute("data-check"), b.getAttribute("data-done") === "true"); };
+    });
+  }
+  function renderTodoDetail() {
+    var el = $("#td-detail");
+    if (!el) return Promise.resolve();
+    if (!td.selected) { el.innerHTML = '<div class="card"><div class="empty">Select a task to see its notes and comments.</div></div>'; return Promise.resolve(); }
+    return api("GET", "/api/todos/" + encodeURIComponent(td.selected)).then(function (r) {
+      var t = r.todo, comments = r.comments;
+      var meta = pill(t.priority.toUpperCase(), TDPRIO[t.priority]) +
+        '<span class="pill">' + esc(TD_STATUS_LABEL[t.status]) + "</span>" +
+        '<span class="td-assignee' + (t.ownerType === "agent" ? " agent" : "") + '">' + esc(t.assignee) + "</span>" +
+        '<span class="tag">' + esc(t.project) + "</span>" + '<span class="tag">' + esc(t.section) + "</span>" +
+        (t.dueDate ? '<span class="faint small">due ' + esc(t.dueDate) + "</span>" : "");
+      var controls = '<div class="td-controls">' +
+        '<label class="td-ctl">Status<select id="td-d-status">' + TD_STATUS.map(function (s) { return "<option value=\"" + s + "\"" + (s === t.status ? " selected" : "") + ">" + TD_STATUS_LABEL[s] + "</option>"; }).join("") + "</select></label>" +
+        '<label class="td-ctl">Assignee<input type="text" id="td-d-assignee" value="' + esc(t.assignee) + '"></label>' +
+        '<label class="td-ctl">Priority<select id="td-d-priority">' + ["p0", "p1", "p2", "p3"].map(function (p) { return "<option value=\"" + p + "\"" + (p === t.priority ? " selected" : "") + ">" + p.toUpperCase() + "</option>"; }).join("") + "</select></label>" +
+        '<label class="td-ctl">Section<input type="text" id="td-d-section" value="' + esc(t.section) + '"></label>' +
+        '<label class="td-ctl">Due<input type="date" id="td-d-due" value="' + esc(t.dueDate || "") + '"></label>' +
+        '<button class="btn sm primary" id="td-d-save">Save</button></div>';
+      el.innerHTML = '<div class="stack"><div class="card">' +
+        '<div class="card-head"><div class="grow"><div class="td-detail-title' + (t.status === "done" ? " done" : "") + '">' + esc(t.title) + "</div>" +
+        '<div class="row small faint" style="margin-top:6px;flex-wrap:wrap">' + meta + "</div></div>" +
+        '<div class="right">' + (t.status === "done" ? '<button class="btn sm" id="td-d-reopen">Reopen</button>' : '<button class="btn sm" id="td-d-complete">' + icon("check") + "<span>Complete</span></button>") +
+        '<button class="btn sm" id="td-d-edit">' + icon("edit") + '<span>Edit</span></button><button class="btn sm danger" id="td-d-del">' + icon("trash") + "<span>Delete</span></button></div></div>" +
+        (t.description ? '<div class="card-body md">' + md(t.description) + "</div>" : "") +
+        '<div class="card-body" style="border-top:1px solid var(--border)">' + controls + "</div></div>" +
+        '<div class="card"><div class="card-head"><h3>Comments</h3><span class="sub">' + comments.length + "</span></div>" +
+        (comments.length ? '<ul class="list">' + comments.map(function (c) {
+          return '<li><div class="grow"><div class="row" style="gap:8px"><span class="td-assignee">' + esc(c.author) + '</span><span class="faint small">' + esc(ago(c.createdAt)) + "</span></div><div class=\"md\" style=\"margin-top:4px\">" + md(c.body) + "</div></div></li>";
+        }).join("") + "</ul>" : '<div class="empty">No comments yet. Agents leave progress notes here.</div>') +
+        '<div class="card-body" style="border-top:1px solid var(--border)"><div class="row" style="align-items:flex-start"><textarea id="td-c-body" rows="2" placeholder="Add a comment" style="min-height:52px"></textarea>' +
+        '<button class="btn primary" id="td-c-add">Comment</button></div><div class="faint small" style="margin-top:6px">Posting as <span class="mono" id="td-c-author">' + esc(t.ownerType === "agent" ? t.assignee : "tyler") + "</span></div></div></div></div>";
+      $("#td-d-status").onchange = function () { tdPatch(t.id, { status: this.value }); };
+      $("#td-d-priority").onchange = function () { tdPatch(t.id, { priority: this.value }); };
+      $("#td-d-save").onclick = function () {
+        tdPatch(t.id, { assignee: $("#td-d-assignee").value.trim(), section: $("#td-d-section").value.trim(), dueDate: $("#td-d-due").value || null });
+      };
+      var completeBtn = $("#td-d-complete"), reopenBtn = $("#td-d-reopen");
+      if (completeBtn) completeBtn.onclick = function () { tdPatch(t.id, { status: "done" }); };
+      if (reopenBtn) reopenBtn.onclick = function () { tdPatch(t.id, { status: "todo" }); };
+      $("#td-d-edit").onclick = function () { openTodoForm(t); };
+      $("#td-d-del").onclick = function () { tdDelete(t.id); };
+      $("#td-c-add").onclick = function () {
+        var body = $("#td-c-body").value.trim();
+        if (!body) return;
+        var author = t.ownerType === "agent" ? t.assignee : "tyler";
+        api("POST", "/api/todos/" + encodeURIComponent(t.id) + "/comments", { author: author, body: body })
+          .then(function () { toast("Comment added"); renderTodoDetail(); }).catch(fail);
+      };
+    }).catch(function (e) { el.innerHTML = '<div class="card"><div class="empty">' + esc(e.message) + "</div></div>"; });
+  }
+  function tdToggle(id, done) {
+    api("PATCH", "/api/todos/" + encodeURIComponent(id), { status: done ? "todo" : "done" })
+      .then(function () { toast(done ? "Reopened" : "Completed"); refreshGit(); return loadTodos(); }).catch(fail);
+  }
+  function tdPatch(id, patch) {
+    api("PATCH", "/api/todos/" + encodeURIComponent(id), patch)
+      .then(function () { refreshGit(); return loadTodos(); }).catch(fail);
+  }
+  function tdDelete(id) {
+    openModal("Delete task", '<p class="muted">Delete this task and its comments? This cannot be undone.</p><div class="modal-foot"><button class="btn" id="tdd-c">Cancel</button><button class="btn primary" id="tdd-go">Delete</button></div>', function (root) {
+      $("#tdd-c", root).onclick = closeModal;
+      $("#tdd-go", root).onclick = function () {
+        api("DELETE", "/api/todos/" + encodeURIComponent(id)).then(function () { closeModal(); toast("Deleted"); td.selected = ""; refreshGit(); loadTodos(); }).catch(fail);
+      };
+    });
+  }
+  function tdQuickAdd() {
+    var title = $("#td-quick") ? $("#td-quick").value.trim() : "";
+    if (!title) return;
+    var ownerType = $("#td-add-owner").value === "agent" ? "agent" : "personal";
+    var assignee = ownerType === "agent" ? ($("#td-add-assignee").value.trim() || "hermes") : "tyler";
+    api("POST", "/api/todos", { title: title, ownerType: ownerType, assignee: assignee })
+      .then(function (r) { $("#td-quick").value = ""; toast("Task added"); td.selected = r.todo.id; refreshGit(); return loadTodos(); }).catch(fail);
+  }
+  function openTodoForm(todo) {
+    var t = todo || { title: "", description: "", project: "General", section: "Today", ownerType: "personal", assignee: "tyler", priority: "p2", dueDate: "" };
+    var form =
+      '<div class="stack">' +
+      '<label class="field">Title<input type="text" id="tdf-title" value="' + esc(t.title) + '"></label>' +
+      '<label class="field">Notes <span class="field-hint">markdown; never paste secret values</span><textarea class="code" id="tdf-desc" rows="6">' + esc(t.description || "") + "</textarea></label>" +
+      '<div class="form-grid">' +
+      '<label class="field">Owner<select id="tdf-owner"><option value="personal"' + (t.ownerType === "personal" ? " selected" : "") + '>Personal (Tyler)</option><option value="agent"' + (t.ownerType === "agent" ? " selected" : "") + ">Agent teammate</option></select></label>" +
+      '<label class="field">Assignee <span class="field-hint">tyler, hermes, claude-code, ...</span><input type="text" id="tdf-assignee" value="' + esc(t.assignee) + '"></label>' +
+      '<label class="field">Project <span class="field-hint">one word (no spaces)</span><input type="text" id="tdf-project" value="' + esc(t.project) + '"></label>' +
+      '<label class="field">Section <span class="field-hint">Today, This Week, Backlog</span><input type="text" id="tdf-section" value="' + esc(t.section) + '"></label>' +
+      '<label class="field">Priority<select id="tdf-priority">' + ["p0", "p1", "p2", "p3"].map(function (p) { return "<option value=\"" + p + "\"" + (p === t.priority ? " selected" : "") + ">" + p.toUpperCase() + "</option>"; }).join("") + "</select></label>" +
+      '<label class="field">Due<input type="date" id="tdf-due" value="' + esc(t.dueDate || "") + '"></label>' +
+      "</div><div id=\"tdf-err\"></div></div>";
+    openModal(todo ? "Edit task" : "New task", form + '<div class="modal-foot"><button class="btn" id="tdf-c">Cancel</button><button class="btn primary" id="tdf-save">' + (todo ? "Save" : "Create task") + "</button></div>", function (root) {
+      $("#tdf-c", root).onclick = closeModal;
+      $("#tdf-save", root).onclick = function () {
+        var body = {
+          title: $("#tdf-title", root).value.trim(),
+          description: $("#tdf-desc", root).value,
+          ownerType: $("#tdf-owner", root).value,
+          assignee: $("#tdf-assignee", root).value.trim(),
+          project: $("#tdf-project", root).value.trim() || "General",
+          section: $("#tdf-section", root).value.trim() || "Today",
+          priority: $("#tdf-priority", root).value,
+          dueDate: $("#tdf-due", root).value || null,
+        };
+        var req = todo ? api("PATCH", "/api/todos/" + encodeURIComponent(todo.id), body) : api("POST", "/api/todos", body);
+        req.then(function (r) {
+          closeModal(); toast(todo ? "Saved" : "Task created"); td.selected = r.todo.id; refreshGit(); loadTodos();
+        }).catch(function (e) { $("#tdf-err", root).innerHTML = '<div class="errbox">' + esc(e.message) + "</div>"; });
+      };
+    });
+  }
+
   function render() {
     renderNav();
     var r = route();
-    var fn = { inbox: viewInbox, dashboard: viewDashboard, memory: viewMemory, handoffs: viewHandoffs, skills: viewSkills, secrets: viewSecrets, harnesses: viewHarnesses }[r.section];
+    var fn = { inbox: viewInbox, todos: viewTodos, dashboard: viewDashboard, memory: viewMemory, handoffs: viewHandoffs, skills: viewSkills, secrets: viewSecrets, harnesses: viewHarnesses }[r.section];
     view.scrollTop = 0;
     Promise.resolve(fn(r.arg)).catch(function (e) {
       if (e.status === 401) view.innerHTML = '<div class="card content-narrow"><div class="empty">This page needs the token. Open the URL printed by <span class="mono">switchboard ui</span>.</div></div>';

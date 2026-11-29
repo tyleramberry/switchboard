@@ -23,11 +23,13 @@ after(async () => {
   kc?.cleanup();
 });
 
-test("server exposes exactly the seven tools", async () => {
+test("server exposes the baseline tools plus the MySI mid-turn tools", async () => {
   const { tools } = await c.client.listTools();
-  assert.deepEqual(tools.map((t) => t.name).sort(), [
-    "memory_read", "memory_search", "memory_write", "secret_list", "secret_run", "skill_get", "skill_list",
-  ]);
+  const names = tools.map((t) => t.name);
+  for (const t of ["memory_read", "memory_search", "memory_write", "secret_list", "secret_run", "skill_get", "skill_list"]) {
+    assert.ok(names.includes(t), t);
+  }
+  for (const t of ["mysi_suite_list", "mysi_run", "mysi_rank"]) assert.ok(names.includes(t), t);
 });
 
 test("memory round trip over MCP", async () => {

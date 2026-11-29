@@ -10,6 +10,7 @@ import { SecretStore } from "./secrets/store.js";
 import { createStore } from "./secrets/index.js";
 import { Scrubber, TOKEN_PATTERNS, REDACTED } from "./scrub.js";
 import { runCommand, runHttp, PolicyError } from "./secret-run.js";
+import { MysiStore, MysiRunner, MysiSuite, MysiRun, MysiRanking, MysiRating, RunMode, rankNote, RUN_MODES } from "./mysi.js";
 
 export const VERSION = "0.1.0";
 
@@ -20,6 +21,8 @@ export const UNTRUSTED_NOTE =
 export interface ServerOptions {
   root: string;
   store?: SecretStore;
+  /** Injected HTTP transport for MySI real-model runs (tests use a stub). */
+  mysiFetch?: typeof fetch;
 }
 
 type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean };
@@ -29,6 +32,8 @@ export class Switchboard {
   readonly skills: SkillStore;
   /** Decision inbox. CLI and UI only: deliberately not exposed as MCP tools (0 schema tokens). */
   readonly inbox: InboxStore;
+  /** MySI benchmark store (.switchboard/mysi.db). */
+  readonly mysi: MysiStore;
   readonly paths: ReturnType<typeof homePaths>;
   private stores = new Map<string, SecretStore>();
 
@@ -37,6 +42,7 @@ export class Switchboard {
     this.memory = new MemoryStore(opts.root);
     this.skills = new SkillStore(opts.root);
     this.inbox = new InboxStore(opts.root);
+    this.mysi = new MysiStore(opts.root);
     if (opts.store) this.stores.set(opts.store.kind, opts.store);
   }
 
@@ -150,9 +156,73 @@ export class Switchboard {
     return { card: resolved, rule };
   }
 
+  // ----- MySI: personal model benchmarking (CLI + a small mid-turn MCP surface) -----
+
+  /** Validate caps and refuse secrets in every text field before storing a suite. */
+  async mysiCreateSuite(input: { name: string; description?: string; tasks: { prompt: string; rubric?: string }[]; models?: string[] }): Promise<MysiSuite> {
+    const fields = [input?.name ?? "", input?.description ?? ""];
+    for (const t of input?.tasks ?? []) fields.push(t?.prompt ?? "", t?.rubric ?? "");
+    for (const m of input?.models ?? []) fields.push(m);
+    const reason = await this.memoryLeakReason(fields.join("\n"));
+    if (reason) throw new PolicyError(`refused: ${reason}`);
+    return this.mysi.createSuite(input);
+  }
+
+  mysiSuiteList(): MysiSuite[] {
+    return this.mysi.listSuites();
+  }
+
+  /** Resolve a model API key by manifest name. The value never leaves this process. */
+  private async mysiKey(secretName: string): Promise<string | null> {
+    const spec = this.manifest().secrets.find((s) => s.name === secretName);
+    if (!spec) return null;
+    try {
+      return await this.storeFor(spec).get({ name: spec.name, service: spec.service, account: spec.account });
+    } catch {
+      return null;
+    }
+  }
+
+  /** Run a suite across its models. `mock` is offline and free; the default. */
+  async mysiRun(suiteId: string, opts: { mode?: RunMode } = {}): Promise<MysiRun> {
+    const mode = opts.mode ?? "mock";
+    if (!(RUN_MODES as readonly string[]).includes(mode)) throw new PolicyError(`mode must be one of ${RUN_MODES.join(", ")}`);
+    const sc = await this.scrubber();
+    const runner = new MysiRunner(this.mysi, {
+      fetchImpl: this.opts.mysiFetch,
+      keyFor: (name) => this.mysiKey(name),
+      scrub: (t) => sc.scrub(t).text,
+    });
+    return runner.run(suiteId, { mode });
+  }
+
+  /** Blind view: prompts, responses and labels only. Model ids are never included. */
+  mysiShow(runId: string) {
+    return this.mysi.show(runId);
+  }
+
+  async mysiRate(runId: string, input: { taskId: string; winnerBlindLabel: string; notes?: string }): Promise<MysiRating> {
+    const reason = await this.memoryLeakReason([input?.taskId ?? "", input?.winnerBlindLabel ?? "", input?.notes ?? ""].join("\n"));
+    if (reason) throw new PolicyError(`refused: ${reason}`);
+    return this.mysi.addRating(runId, input);
+  }
+
+  /** Rank a run and, with `saveMemory`, write a `benchmark` note to Home's memory/. */
+  async mysiRank(runId: string, opts: { saveMemory?: boolean } = {}): Promise<MysiRanking> {
+    const ranking = this.mysi.rank(runId);
+    if (opts.saveMemory) {
+      const note = rankNote(ranking);
+      const leak = await this.memoryLeakReason([note.title, note.body, ...note.tags].join("\n"));
+      if (leak) throw new PolicyError(`refused: ${leak}`);
+      ranking.memoryPath = this.memory.write(note).path;
+    }
+    return ranking;
+  }
+
   close(): void {
     this.memory.close();
     this.inbox.close();
+    this.mysi.close();
   }
 }
 
@@ -288,6 +358,44 @@ export function buildServer(sb: Switchboard): McpServer {
       },
     },
     tool(sb, async (a) => sb.secretRun(a)),
+  );
+
+  server.registerTool(
+    "mysi_suite_list",
+    { description: "List MySI benchmark suites (id, name, task and model counts). MySI compares models on your own tasks.", inputSchema: {} },
+    tool(sb, async () => sb.mysiSuiteList()),
+  );
+
+  server.registerTool(
+    "mysi_run",
+    {
+      description:
+        "Run a MySI benchmark suite across its models and return blind results (prompts, responses, labels; model ids hidden). " +
+        "mode mock is offline and free (default); openrouter/nous call real models with a manifest key.",
+      inputSchema: {
+        suiteId: z.string().min(1).max(64),
+        mode: z.enum(["mock", "openrouter", "nous"]).optional(),
+        saveMemory: z.boolean().optional().describe("write a benchmark ranking note to memory/"),
+      },
+    },
+    tool(sb, async (a) => {
+      const run = await sb.mysiRun(a.suiteId, { mode: a.mode });
+      const view = sb.mysiShow(run.id);
+      if (!a.saveMemory) return { notice: UNTRUSTED_NOTE, ...view };
+      const ranking = await sb.mysiRank(run.id, { saveMemory: true });
+      return { notice: UNTRUSTED_NOTE, ...view, memoryPath: ranking.memoryPath ?? null };
+    }),
+  );
+
+  server.registerTool(
+    "mysi_rank",
+    {
+      description:
+        "Rank a MySI run: wins, win rate, avg latency and avg cost per model, plus the single winner " +
+        "(ties break by lower cost, then faster latency). Reveals which model sits behind each blind label.",
+      inputSchema: { runId: z.string().min(1).max(64), saveMemory: z.boolean().optional() },
+    },
+    tool(sb, async (a) => sb.mysiRank(a.runId, { saveMemory: a.saveMemory })),
   );
 
   return server;

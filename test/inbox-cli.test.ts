@@ -46,8 +46,12 @@ test("Switchboard does not register any inbox MCP tool (zero schema tokens)", as
   try {
     const server: any = buildServer(sb);
     const names = Object.keys(server._registeredTools ?? {});
-    assert.ok(names.length === 7, names.join(","));
-    assert.equal(names.some((n) => n.includes("inbox")), false);
+    // Baseline tools stay; the sprint adds mid-turn tools (MySI, later delegation), so assert
+    // the inbox stays zero-MCP by absence rather than by a brittle exact count.
+    for (const t of ["memory_search", "memory_read", "memory_write", "skill_list", "skill_get", "secret_list", "secret_run"]) {
+      assert.ok(names.includes(t), t);
+    }
+    assert.equal(names.some((n) => n.includes("inbox")), false, names.join(","));
   } finally {
     sb.close();
   }

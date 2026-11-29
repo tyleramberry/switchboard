@@ -27,6 +27,7 @@ import { HARNESSES } from "../installers/index.js";
 import { unifiedDiff, applyPlan, Plan } from "../installers/common.js";
 import { PathError } from "../memory.js";
 import { InboxError, InboxView, ARTIFACT_MIME } from "../inbox.js";
+import { TodoStore, TodoError, TodoFilters } from "../todos.js";
 import { SKILL_NAME } from "../skills.js";
 import { PolicyError } from "../secret-run.js";
 import { TOKEN_PATTERNS, REDACTED, Scrubber } from "../scrub.js";
@@ -159,8 +160,10 @@ function cleanList(v: unknown): string[] {
 
 export class UiApi {
   readonly sb: Switchboard;
+  readonly todos: TodoStore;
   constructor(readonly opts: UiOptions) {
     this.sb = new Switchboard({ root: opts.root, store: opts.store });
+    this.todos = new TodoStore(opts.root, { leakCheck: (t) => this.sb.memoryLeakReason(t) });
   }
 
   private dirFor(harness: string): string | undefined {
@@ -241,6 +244,75 @@ export class UiApi {
 
   inboxSnooze(id: string, b: any) {
     return this.sb.inbox.snooze(id, String(b?.until ?? ""));
+  }
+
+  // ---------------- todos ----------------
+  todosList(q: { owner?: string; assignee?: string; project?: string; status?: string; section?: string; q?: string; limit?: string; offset?: string }): unknown {
+    const num = (v?: string) => {
+      const n = Number(v);
+      return v !== undefined && v !== "" && Number.isFinite(n) ? n : undefined;
+    };
+    const f: TodoFilters = {
+      owner: q.owner || undefined,
+      assignee: q.assignee || undefined,
+      project: q.project || undefined,
+      status: q.status || undefined,
+      section: q.section || undefined,
+      q: q.q || undefined,
+      limit: num(q.limit),
+      offset: num(q.offset),
+    };
+    return this.todos.list(f);
+  }
+
+  todoGet(id: string) {
+    return { todo: this.todos.get(id), comments: this.todos.comments(id) };
+  }
+
+  async todoCreate(b: any) {
+    await this.guardText([b?.title, b?.description, b?.project, b?.section, b?.assignee].map((x) => (x === undefined || x === null ? "" : String(x))));
+    return { todo: await this.todos.create({
+      title: b?.title,
+      description: b?.description,
+      project: b?.project,
+      section: b?.section,
+      ownerType: b?.ownerType ?? b?.owner,
+      assignee: b?.assignee,
+      priority: b?.priority,
+      dueDate: b?.dueDate ?? b?.due,
+      createdBy: b?.createdBy,
+    }) };
+  }
+
+  async todoUpdate(id: string, b: any) {
+    const patch = {
+      title: b?.title,
+      description: b?.description,
+      project: b?.project,
+      section: b?.section,
+      ownerType: b?.ownerType ?? b?.owner,
+      assignee: b?.assignee,
+      status: b?.status,
+      priority: b?.priority,
+      dueDate: b?.dueDate ?? b?.due,
+    };
+    const textFields = Object.values(patch).filter((v) => typeof v === "string") as string[];
+    await this.guardText(textFields);
+    return { todo: await this.todos.update(id, patch as any) };
+  }
+
+  todoComments(id: string) {
+    return this.todos.comments(id);
+  }
+
+  async todoComment(id: string, b: any) {
+    const author = b?.author === undefined || b?.author === null ? "" : String(b.author);
+    await this.guardText([author, b?.body === undefined ? "" : String(b.body)]);
+    return { comment: await this.todos.comment(id, { author, body: b?.body === undefined ? "" : String(b.body) }) };
+  }
+
+  todoDelete(id: string) {
+    return this.todos.delete(id);
   }
 
   // ---------------- memory ----------------
@@ -543,6 +615,7 @@ export class UiApi {
   }
 
   close() {
+    this.todos.close();
     this.sb.close();
   }
 }
@@ -673,6 +746,23 @@ export async function startUi(opts: UiOptions): Promise<UiHandle> {
       if (m === "POST" && seg[3] === "apply") return [200, api.harnessApply(seg[2])];
       if (m === "POST" && seg[3] === "test") return [200, await api.harnessTest(seg[2])];
     }
+
+    if (is("GET", "/api/todos")) {
+      return [200, api.todosList({ owner: q("owner"), assignee: q("assignee"), project: q("project"), status: q("status"), section: q("section"), q: q("q"), limit: q("limit"), offset: q("offset") })];
+    }
+    if (is("POST", "/api/todos")) return [201, await api.todoCreate(await readJson(req))];
+    if (seg[1] === "todos" && seg.length >= 3) {
+      const todoId = seg[2];
+      if (seg.length === 3) {
+        if (m === "GET") return [200, api.todoGet(todoId)];
+        if (m === "PATCH") return [200, await api.todoUpdate(todoId, await readJson(req))];
+        if (m === "DELETE") return [200, api.todoDelete(todoId)];
+      }
+      if (seg.length === 4 && seg[3] === "comments") {
+        if (m === "GET") return [200, { comments: api.todoComments(todoId) }];
+        if (m === "POST") return [201, await api.todoComment(todoId, await readJson(req))];
+      }
+    }
     throw new HttpError(404, "not found");
   };
 
@@ -708,6 +798,7 @@ export async function startUi(opts: UiOptions): Promise<UiHandle> {
             e instanceof HttpError ? e.status
             : e instanceof PathError ? 400
             : e instanceof InboxError ? ({ invalid: 400, not_found: 404, conflict: 409 } as const)[e.code]
+            : e instanceof TodoError ? (e.message.startsWith("refused:") ? 422 : ({ invalid: 400, not_found: 404, conflict: 409 } as const)[e.code])
             : e instanceof PolicyError ? 422
             : e instanceof ManifestError ? 422
             : 500;

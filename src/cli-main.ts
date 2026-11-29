@@ -10,6 +10,7 @@ import { InboxCard, InboxView } from "./inbox.js";
 import { syncCli } from "./sync.js";
 import { delegateCli } from "./delegate.js";
 import { mysiCli } from "./mysi.js";
+import { todoCli } from "./todos.js";
 
 const USAGE = `switchboard ${VERSION}
 
@@ -37,6 +38,7 @@ Usage:
       snooze <id> --until 2h|tomorrow|ISO
       poll [--harness H] [--agent A] [--ack]
       distill-export [--mark-distilled]
+<<<<<<< HEAD
   switchboard sync [status|pull|push|run|init-remote <url>] [--message M] [--json]
       keep Home (memory, skills) in lockstep across Macs over a git remote
   switchboard delegate <command> [--json]   cross-harness delegation (Chief of Staff)
@@ -52,6 +54,15 @@ Usage:
       show <runId>                          blind labels only; model ids are hidden
       rate <runId> --task <taskId> --winner "Model A" [--notes "why"]
       rank <runId> [--save-memory]
+  switchboard todo <command> [--json]      personal + agent to-do list (CLI only, no MCP tools)
+      add --title T [--desc D] [--project P] [--section S] [--owner personal|agent]
+             [--assignee A] [--priority p0|p1|p2|p3] [--due YYYY-MM-DD]
+      list [--owner ...] [--assignee ...] [--project ...] [--status ...] [--section ...] [--q ...]
+      show <id>
+      update <id> [--status ...] [--assignee ...] [--priority ...] [--section ...] [--title ...] [--desc ...]
+      complete <id> [--note "..."]
+      comment <id> --author A --body B
+      delete <id>
 `;
 
 function flag(args: string[], name: string): string | undefined {
@@ -261,6 +272,8 @@ export async function main(argv: string[]): Promise<number> {
         return await delegateCli(root, args);
       case "mysi":
         return await mysiCli(root, args);
+      case "todo":
+        return await todoCli(root, args);
       case "search": {
         const sb = new Switchboard({ root });
         console.log(JSON.stringify(sb.memory.search(args.join(" ")), null, 2));

@@ -19,6 +19,8 @@ export interface HomePaths {
   delegationsDb: string;
   /** SQLite MySI benchmark suites, runs, outputs and ratings. */
   mysiDb: string;
+  /** SQLite personal + agent to-do list (ephemeral, gitignored with the rest of .switchboard/). */
+  todosDb: string;
 }
 
 export function resolveHome(env: NodeJS.ProcessEnv = process.env): string {
@@ -41,6 +43,7 @@ export function homePaths(root: string): HomePaths {
     inboxArtifacts: join(root, ".switchboard", "inbox-artifacts"),
     delegationsDb: join(root, ".switchboard", "delegations.db"),
     mysiDb: join(root, ".switchboard", "mysi.db"),
+    todosDb: join(root, ".switchboard", "todos.db"),
   };
 }
 
@@ -196,6 +199,30 @@ Ties break by lower estimated cost, then faster latency. Never paste a secret in
 a suite with a stored secret value (or a credential pattern) is refused.
 `;
 
+export const TODO_SKILL = `---
+name: switchboard-todo
+description: Use when you are assigned a task, or to claim/comment/complete a Switchboard to-do.
+---
+
+# Switchboard to-do list
+
+Tyler and the agents share one Asana-style task list. Personal tasks stay with Tyler
+(\`owner personal\`, \`assignee tyler\`); agent tasks are assigned to a harness/agent slug
+(\`owner agent\`, e.g. \`assignee hermes\`, \`claude-code\`, \`backend-dev\`). Use the \`switchboard
+todo\` CLI (shell, no MCP tools). Add \`--json\` for machine output.
+
+1. See what you own: \`switchboard todo list --owner agent --assignee <you> --status todo --json\`.
+2. Claim a task by moving it to in progress: \`switchboard todo update <id> --status in_progress\`.
+3. Leave a short progress note: \`switchboard todo comment <id> --author <you> --body "..."\`.
+4. Blocked? \`switchboard todo update <id> --status blocked\` and comment why.
+5. Finish it: \`switchboard todo complete <id> --note "what changed"\`.
+6. Create a follow-up for a teammate: \`switchboard todo add --title T --owner agent --assignee <agent> --priority p2 --json\`.
+7. Never put a secret value in a title, description or comment: tasks containing secrets or credential patterns are refused.
+
+Sections are free text; the UI convention is \`Today\`, \`This Week\`, \`Backlog\`. Priority is
+\`p0\`..\`p3\`. Open the Tasks tab in the Switchboard web UI (\`switchboard ui\`) for the visual board.
+`;
+
 export interface InitResult {
   root: string;
   created: string[];
@@ -237,5 +264,7 @@ export function initHome(root: string): InitResult {
   file(join(p.skills, "switchboard-delegate", "SKILL.md"), DELEGATE_SKILL);
   dir(join(p.skills, "switchboard-mysi"));
   file(join(p.skills, "switchboard-mysi", "SKILL.md"), MYSI_SKILL);
+  dir(join(p.skills, "switchboard-todo"));
+  file(join(p.skills, "switchboard-todo", "SKILL.md"), TODO_SKILL);
   return { root, created, existing };
 }

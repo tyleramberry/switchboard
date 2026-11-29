@@ -88,7 +88,11 @@ test("skills list and get, with containment", () => {
     mkdirSync(join(h.root, "skills", "demo"));
     writeFileSync(join(h.root, "skills", "demo", "SKILL.md"), "---\nname: demo\ndescription: Use when testing.\n---\nbody");
     const names = s.list().map((x) => x.name);
-    assert.deepEqual(names, ["demo", "switchboard-handoff", "switchboard-inbox"]);
+    // Sprint 6 installs more switchboard-* skills; this asserts the baseline set is present.
+    for (const n of ["demo", "switchboard-handoff", "switchboard-inbox"]) {
+      assert.ok(names.includes(n), `missing skill ${n} (got ${names.join(",")})`);
+    }
+    assert.equal(names.length, new Set(names).size, "no duplicate skill names");
     assert.match(s.get("demo").content, /body/);
     assert.throws(() => s.get("demo", "../../secrets.manifest.yaml"), /escapes/);
     assert.throws(() => s.get("../memory"), /invalid skill name/);

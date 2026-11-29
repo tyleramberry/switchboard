@@ -23,11 +23,15 @@ after(async () => {
   kc?.cleanup();
 });
 
-test("server exposes exactly the seven tools", async () => {
+test("server exposes the core tools (and no inbox/todo/sync MCP tools)", async () => {
   const { tools } = await c.client.listTools();
-  assert.deepEqual(tools.map((t) => t.name).sort(), [
-    "memory_read", "memory_search", "memory_write", "secret_list", "secret_run", "skill_get", "skill_list",
-  ]);
+  const names = tools.map((t) => t.name);
+  for (const t of ["memory_read", "memory_search", "memory_write", "secret_list", "secret_run", "skill_get", "skill_list"]) {
+    assert.ok(names.includes(t), `missing core tool ${t}`);
+  }
+  assert.equal(names.some((n) => n.includes("inbox")), false);
+  assert.equal(names.some((n) => n.includes("todo")), false);
+  assert.equal(names.some((n) => n.includes("sync")), false);
 });
 
 test("memory round trip over MCP", async () => {

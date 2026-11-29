@@ -8,6 +8,7 @@ import { serveStdio, Switchboard, VERSION } from "./server.js";
 import { HARNESSES, runSetup } from "./installers/index.js";
 import { InboxCard, InboxView } from "./inbox.js";
 import { syncCli } from "./sync.js";
+import { delegateCli } from "./delegate.js";
 
 const USAGE = `switchboard ${VERSION}
 
@@ -37,6 +38,11 @@ Usage:
       distill-export [--mark-distilled]
   switchboard sync [status|pull|push|run|init-remote <url>] [--message M] [--json]
       keep Home (memory, skills) in lockstep across Macs over a git remote
+  switchboard delegate <command> [--json]   cross-harness delegation (Chief of Staff)
+      send --to <harness> --task T [--from H] [--context-query Q] [--workdir D]
+             [--timeout S] [--save-handoff]
+      list [--to H] [--from H] [--status S] [--limit N]
+      status <id> | result <id> | cancel <id>
 `;
 
 function flag(args: string[], name: string): string | undefined {
@@ -242,6 +248,8 @@ export async function main(argv: string[]): Promise<number> {
         return await inbox(root, args);
       case "sync":
         return await syncCli(root, args);
+      case "delegate":
+        return await delegateCli(root, args);
       case "search": {
         const sb = new Switchboard({ root });
         console.log(JSON.stringify(sb.memory.search(args.join(" ")), null, 2));

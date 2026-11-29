@@ -5,11 +5,13 @@
   // ---------- token: taken from ?token= once, kept in sessionStorage, removed from the URL ----------
   var params = new URLSearchParams(location.search);
   var TOKEN = params.get("token") || sessionStorage.getItem("sb-token") || "";
-  // ?embed=inbox: frameless Inbox only, sized for the Hermes Desktop preview pane.
-  var EMBED = params.get("embed") === "inbox";
+  // ?embed=inbox (legacy) or ?embed=1 (clean embed target): frameless Inbox only, sized for the
+  // Hermes Desktop plugin pane / iframe.
+  var EMBED_PARAM = params.get("embed");
+  var EMBED = EMBED_PARAM === "inbox" || EMBED_PARAM === "1";
   if (params.get("token")) {
     sessionStorage.setItem("sb-token", TOKEN);
-    history.replaceState(null, "", location.pathname + (EMBED ? "?embed=inbox" : "") + location.hash);
+    history.replaceState(null, "", location.pathname + (EMBED ? "?embed=" + EMBED_PARAM : "") + location.hash);
   }
   if (EMBED) document.documentElement.classList.add("embed");
 

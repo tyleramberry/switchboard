@@ -1,5 +1,7 @@
-import { join } from "node:path";
+import { join, dirname, resolve } from "node:path";
 import { homedir } from "node:os";
+import { existsSync, lstatSync, mkdirSync, readlinkSync, rmSync, symlinkSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import YAML from "yaml";
 import { Plan, SetupOptions, readOrNull, serverCommand, upsertBlock, startHereRule } from "./common.js";
 
@@ -43,4 +45,75 @@ export function planHermes(opts: SetupOptions): Plan {
     links: [],
     notes: [`config dir: ${dir}`],
   };
+}
+
+/** The desktop plugin id. The installed folder name must equal it. */
+export const HERMES_PLUGIN_ID = "switchboard-inbox";
+
+/** Repo root: dist/src/installers/hermes.js -> ../../.. ; src/installers/hermes.ts -> ../.. */
+function repoRoot(): string {
+  let d = dirname(fileURLToPath(import.meta.url));
+  for (let i = 0; i < 5; i++) {
+    if (existsSync(join(d, "package.json")) && existsSync(join(d, "plugins"))) return d;
+    d = dirname(d);
+  }
+  throw new Error("cannot locate the plugins/ directory next to package.json");
+}
+
+/** Source plugin dir in this checkout (`plugins/hermes-switchboard-inbox`). */
+export function hermesPluginSource(): string {
+  return join(repoRoot(), "plugins", "hermes-switchboard-inbox");
+}
+
+/** Where the plugin is installed for a Hermes config dir (`<config-dir>/desktop-plugins/<id>`). */
+export function hermesPluginTarget(configDir: string): string {
+  return join(configDir, "desktop-plugins", HERMES_PLUGIN_ID);
+}
+
+/**
+ * `switchboard setup hermes-plugin [--dry-run] [--config-dir <dir>]`
+ *
+ * Symlinks this checkout's `plugins/hermes-switchboard-inbox` into
+ * `<config-dir>/desktop-plugins/switchboard-inbox` so the Hermes Desktop app loads it and hot-reloads
+ * every save. Idempotent: a link already pointing at the source is a no-op; a real dir/file is left
+ * alone with a note (never clobbered). Dry run prints the same plan without touching the filesystem.
+ */
+export function runHermesPluginSetup(opts: SetupOptions): number {
+  const { log } = opts;
+  const dir = opts.configDir ?? process.env.HERMES_HOME ?? join(homedir(), ".hermes");
+  const source = hermesPluginSource();
+  const dest = hermesPluginTarget(dir);
+  log(`switchboard setup hermes-plugin${opts.dryRun ? " (dry run)" : ""}  [tested]`);
+  log(`note: config dir: ${dir}`);
+  log(`note: plugin source: ${source}`);
+  if (!existsSync(join(source, "plugin.js")) || !existsSync(join(source, "manifest.json"))) {
+    throw new Error(`plugin source missing (needs plugin.js and manifest.json) at ${source}`);
+  }
+  let current: "absent" | "linked" | "other-link" | "conflict" = "absent";
+  try {
+    const st = lstatSync(dest);
+    if (st.isSymbolicLink()) current = resolve(dirname(dest), readlinkSync(dest)) === source ? "linked" : "other-link";
+    else current = "conflict";
+  } catch {
+    current = "absent";
+  }
+  if (current === "linked") {
+    log("no changes: already set up");
+    return 0;
+  }
+  if (current === "conflict") {
+    log(`note: ${dest} already exists and is not a Switchboard link; left alone (remove it to install here)`);
+    return 0;
+  }
+  if (current === "other-link") log(`- symlink ${dest} -> (other target)`);
+  log(`+ symlink ${dest} -> ${source}`);
+  if (opts.dryRun) {
+    log("dry run: 1 link(s) would change");
+    return 0;
+  }
+  mkdirSync(dirname(dest), { recursive: true });
+  if (current === "other-link") rmSync(dest, { force: true });
+  symlinkSync(source, dest);
+  log(`linked: ${dest}`);
+  return 0;
 }

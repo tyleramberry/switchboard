@@ -1,0 +1,17 @@
+{
+  "id": "switchboard-inbox",
+  "name": "Switchboard Inbox",
+  "version": "1.0.0",
+  "description": "View and act on Switchboard Decision Inbox cards inside the Hermes Desktop app.",
+  "author": "Switchboard",
+  "license": "MIT",
+  "entry": "plugin.js",
+  "defaultEnabled": true,
+  "capabilities": [],
+  "areas": ["panes", "routes", "sidebar.nav", "palette", "keybinds", "statusBar.right"],
+  "switchboard": {
+    "defaultUrl": "http://127.0.0.1:7337",
+    "sessionFile": ".switchboard/ui-session.json",
+    "embedPath": "/inbox?embed=1"
+  }
+}

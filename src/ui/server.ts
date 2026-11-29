@@ -14,7 +14,7 @@
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync, lstatSync, readlinkSync, statSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, lstatSync, readlinkSync, statSync, mkdirSync, rmSync, chmodSync } from "node:fs";
 import { dirname, join, resolve, extname } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -26,6 +26,7 @@ import { runDoctor, lintManifest, DoctorFinding } from "../doctor.js";
 import { HARNESSES } from "../installers/index.js";
 import { unifiedDiff, applyPlan, Plan } from "../installers/common.js";
 import { PathError } from "../memory.js";
+import { homePaths } from "../home.js";
 import { InboxError, InboxView, ARTIFACT_MIME } from "../inbox.js";
 import { SKILL_NAME } from "../skills.js";
 import { PolicyError } from "../secret-run.js";
@@ -74,6 +75,40 @@ const CSP = [
   "form-action 'none'",
   "frame-ancestors 'none'",
 ].join("; ");
+
+/**
+ * CSP for an embed view (`/inbox?embed=1` or `/?embed=1`): the same locked-down policy, except
+ * framing is permitted from the local machine (the Hermes Desktop app window). The default
+ * non-embed view keeps `frame-ancestors 'none'`; the strict policy is never widened implicitly.
+ */
+const EMBED_CSP = CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self' http://127.0.0.1:* http://localhost:*");
+
+/** Runtime discovery record written to `.switchboard/ui-session.json` (mode 0600) by `switchboard ui`. */
+export interface UiSession {
+  /** Base URL of the running UI, no token query string (the plugin uses the header). */
+  url: string;
+  port: number;
+  /** Per-launch API token. Local-machine only; the file is 0600. */
+  token: string;
+  pid: number;
+}
+
+/** Write the discovery file (0600) so a local client can find this UI without copy-pasting a token. */
+function writeUiSession(path: string, s: UiSession): void {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify(s, null, 2) + "\n");
+  chmodSync(path, 0o600);
+}
+
+/** Remove the discovery file, but only if it still describes THIS launch (token match). */
+function removeUiSession(path: string, token: string): void {
+  try {
+    const cur = JSON.parse(readFileSync(path, "utf8")) as Partial<UiSession>;
+    if (cur.token === token) rmSync(path, { force: true });
+  } catch {
+    /* already gone or unreadable: nothing to clean up */
+  }
+}
 
 class HttpError extends Error {
   constructor(readonly status: number, message: string) {
@@ -718,7 +753,10 @@ export async function startUi(opts: UiOptions): Promise<UiHandle> {
         res.writeHead(405);
         return res.end();
       }
-      const name = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
+      const embed = url.searchParams.get("embed") === "1";
+      // `/inbox?embed=1` is the clean embed target the Hermes Desktop plugin points an iframe at;
+      // it serves the same single-page app as `/` (the page reads `?embed=` to go frameless).
+      const name = url.pathname === "/" || url.pathname === "/inbox" ? "index.html" : url.pathname.slice(1);
       if (!/^[a-z0-9-]+\.(html|js|css|svg)$/.test(name)) {
         res.writeHead(404);
         return res.end("not found");
@@ -728,14 +766,17 @@ export async function startUi(opts: UiOptions): Promise<UiHandle> {
         res.writeHead(404);
         return res.end("not found");
       }
-      res.writeHead(200, {
+      const headers: Record<string, string> = {
         "content-type": MIME[extname(name)] ?? "application/octet-stream",
-        "content-security-policy": CSP,
+        "content-security-policy": embed ? EMBED_CSP : CSP,
         "x-content-type-options": "nosniff",
         "referrer-policy": "no-referrer",
-        "x-frame-options": "DENY",
         "cache-control": "no-store",
-      });
+      };
+      // Framing is refused outright except for an explicit embed request, where the CSP's
+      // frame-ancestors is the (localhost-scoped) control.
+      if (!embed) headers["x-frame-options"] = "DENY";
+      res.writeHead(200, headers);
       res.end(req.method === "HEAD" ? undefined : readFileSync(file));
     } catch (e) {
       if (!res.headersSent) res.writeHead(500, { "content-type": "text/plain" });
@@ -750,6 +791,10 @@ export async function startUi(opts: UiOptions): Promise<UiHandle> {
   const addr = server.address();
   if (addr && typeof addr === "object") port = addr.port;
   const url = `http://127.0.0.1:${port}/?token=${token}`;
+  // Local runtime discovery: a 0600 file so a local client (the Hermes Desktop plugin) can find
+  // this launch's port and token without copy-paste. Removed on close.
+  const sessionFile = homePaths(opts.root).uiSession;
+  writeUiSession(sessionFile, { url: `http://127.0.0.1:${port}`, port, token, pid: process.pid });
   return {
     url,
     port,
@@ -759,6 +804,7 @@ export async function startUi(opts: UiOptions): Promise<UiHandle> {
         server.closeAllConnections?.();
         server.close(() => {
           api.close();
+          removeUiSession(sessionFile, token);
           ok();
         });
       }),

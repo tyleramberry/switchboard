@@ -1,7 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readdirSync } from "node:fs";
+import { readdirSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { KeychainStore } from "../src/secrets/keychain.js";
@@ -162,3 +162,95 @@ test("the distill script exits 0 with an idle JSON bundle on an empty Home", () 
     h.cleanup();
   }
 });
+
+test(
+  "dryRun reports proposed conflicts but opens no card, marks nothing, and writes no audit",
+  withHome(async (sb, root) => {
+    const old = await sb.inboxSubmit({ ...base, title: "Pick a header font", options: ["Geist (Recommended)", "Inter"] });
+    await sb.inboxDecide(old.id, { decision: "1", saveRule: true });
+    const neu = await sb.inboxSubmit({ ...base, title: "Pick a header font", options: ["Geist (Recommended)", "Inter"] });
+    await sb.inboxDecide(neu.id, { decision: "2", feedback: "Inter for this one" });
+
+    const r = await distillInbox(sb, { dryRun: true });
+    assert.equal(r.dryRun, true);
+    assert.equal(r.items.length, 1);
+    assert.equal(r.conflicts.length, 1, JSON.stringify(r.conflicts));
+    assert.equal(r.conflicts[0].cardId, neu.id);
+    assert.equal(r.conflicts[0].conflictCardId, "", "nothing opened in a dry run");
+    assert.equal(sb.inbox.list("open").length, 0, "no conflict card opened");
+    assert.equal(sb.inbox.list("resolved").length, 2, "no card marked distilled");
+    assert.equal(existsSync(join(root, ".switchboard", "audit.jsonl")), false, "dry run writes no audit");
+  }),
+);
+
+test(
+  "a real distill run appends one counts-only audit line",
+  withHome(async (sb, root) => {
+    const c = await sb.inboxSubmit({ ...base, title: "Deploy target", options: ["Vercel (Recommended)", "Netlify"] });
+    await sb.inboxDecide(c.id, { decision: "2" });
+    const r = await distillInbox(sb);
+    assert.equal(r.status, "ready");
+    const path = join(root, ".switchboard", "audit.jsonl");
+    const lines = readFileSync(path, "utf8").trim().split("\n");
+    assert.equal(lines.length, 1, "exactly one audit line");
+    const e = JSON.parse(lines[0]);
+    assert.equal(e.action, "distill");
+    assert.equal(e.outcome, "ok");
+    assert.equal(e.exported, 1);
+    assert.equal(e.distilled, 1);
+    assert.deepEqual(e.items, [c.id]);
+    assert.ok(!lines[0].includes("Netlify"), "no card text in the audit line");
+
+    // an idle run still records an idle line
+    await distillInbox(sb);
+    const after = readFileSync(path, "utf8").trim().split("\n");
+    assert.equal(after.length, 2);
+    assert.equal(JSON.parse(after[1]).outcome, "idle");
+  }),
+);
+
+test(
+  "distill is idempotent: a second run opens no duplicate conflict card",
+  withHome(async (sb) => {
+    const old = await sb.inboxSubmit({ ...base, title: "Pick a header font", options: ["Geist (Recommended)", "Inter"] });
+    await sb.inboxDecide(old.id, { decision: "1", saveRule: true });
+    const neu = await sb.inboxSubmit({ ...base, title: "Pick a header font", options: ["Geist (Recommended)", "Inter"] });
+    await sb.inboxDecide(neu.id, { decision: "2", feedback: "Inter for this one" });
+
+    const first = await distillInbox(sb);
+    assert.equal(first.conflicts.length, 1);
+    const openAfterFirst = sb.inbox.list("open").length;
+    assert.equal(openAfterFirst, 1);
+
+    const second = await distillInbox(sb);
+    assert.equal(second.exported, 0, "already distilled, nothing new");
+    assert.deepEqual(second.conflicts, []);
+    assert.equal(sb.inbox.list("open").length, openAfterFirst, "no duplicate conflict card");
+  }),
+);
+
+test(
+  "distill reuses an existing open conflict card instead of opening a duplicate",
+  withHome(async (sb) => {
+    const rule = await sb.inboxSubmit({ ...base, title: "Pick a header font", options: ["Geist (Recommended)", "Inter"] });
+    await sb.inboxDecide(rule.id, { decision: "1", saveRule: true });
+    // an already-open conflict card for the same question
+    const existing = await sb.inboxSubmit({
+      title: "Conflict: Pick a header font",
+      summary: "open conflict",
+      options: ["a", "b"],
+      harness: "switchboard",
+      agent: "distill",
+      priority: "p1",
+      blockingCount: 1,
+    });
+    const neu = await sb.inboxSubmit({ ...base, title: "Pick a header font", options: ["Geist (Recommended)", "Inter"] });
+    await sb.inboxDecide(neu.id, { decision: "2", feedback: "Inter for this one" });
+
+    const r = await distillInbox(sb);
+    assert.equal(r.conflicts.length, 1);
+    assert.equal(r.conflicts[0].conflictCardId, existing.id, "reused the open card");
+    assert.ok(r.skipped.some((s) => s.id === neu.id && s.reason === "duplicate_conflict"));
+    assert.equal(sb.inbox.list("open").length, 1, "still exactly one open card");
+  }),
+);

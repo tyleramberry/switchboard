@@ -15,6 +15,8 @@ export interface HomePaths {
   inboxDb: string;
   /** Copied card screenshots, one dir per card id. */
   inboxArtifacts: string;
+  /** Runtime discovery file for `switchboard ui` (mode 0600); lets the Hermes Desktop plugin find the running UI. */
+  uiSession: string;
 }
 
 export function resolveHome(env: NodeJS.ProcessEnv = process.env): string {
@@ -35,6 +37,7 @@ export function homePaths(root: string): HomePaths {
     audit: join(root, ".switchboard", "audit.jsonl"),
     inboxDb: join(root, ".switchboard", "inbox.db"),
     inboxArtifacts: join(root, ".switchboard", "inbox-artifacts"),
+    uiSession: join(root, ".switchboard", "ui-session.json"),
   };
 }
 

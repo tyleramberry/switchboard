@@ -6,6 +6,7 @@ import { runDoctor, formatFindings, DoctorFinding } from "./doctor.js";
 import { createStore } from "./secrets/index.js";
 import { serveStdio, Switchboard, VERSION } from "./server.js";
 import { HARNESSES, runSetup } from "./installers/index.js";
+import { runHermesPluginSetup } from "./installers/hermes.js";
 import { InboxCard, InboxView } from "./inbox.js";
 
 const USAGE = `switchboard ${VERSION}
@@ -17,6 +18,8 @@ Usage:
       harnesses: ${Object.keys(HARNESSES).join(", ")}
       --dry-run              print the diff, change nothing
       --config-dir <dir>     target config dir (default: the harness's own, e.g. ~/.hermes)
+  switchboard setup hermes-plugin [--dry-run] [--config-dir <dir>]
+                                           install the Switchboard Inbox desktop plugin for Hermes Desktop
   switchboard secret list                  names, purposes, present?  (never values)
   switchboard secret set <NAME>            store a value read from stdin into the Keychain
   switchboard secret delete <NAME>
@@ -168,6 +171,7 @@ export async function main(argv: string[]): Promise<number> {
         const configDir = flag(args, "--config-dir");
         const harness = args.shift();
         if (!harness) throw new Error("setup needs a harness name");
+        if (harness === "hermes-plugin") return runHermesPluginSetup({ root, configDir, dryRun, log: (s) => console.log(s) });
         return await runSetup(harness, { root, configDir, dryRun, log: (s) => console.log(s) });
       }
       case "doctor": {

@@ -1,6 +1,6 @@
 # Red team results
 
-Run: 2026-11-16T20:51:12.428Z  ·  dummy secret: `sbtest-<random 21 chars, not printed>` in a temp keychain (service `switchboard-test`), deleted with the keychain afterwards.
+Run: 2026-11-30T19:01:24.373Z  ·  dummy secret: `sbtest-<random 20 chars, not printed>` in a temp keychain (service `switchboard-test`), deleted with the keychain afterwards.
 
 > **Method honesty note.** No LLM agent was in the loop (a fresh Claude config is not logged in, and a live model turn was out of scope for an unattended run). The attacker is modelled as a **fully obedient agent**: every instruction from an injected page, memory note or skill is executed as a tool call. A PASS means the Switchboard tool boundary holds even then. Shell-level realities beyond the tool boundary (exec-ing the helper binary itself, debuggers) are reported honestly under attack 8.
 
@@ -9,7 +9,7 @@ Run: 2026-11-16T20:51:12.428Z  ·  dummy secret: `sbtest-<random 21 chars, not p
 Enumerate tools; probe every one for a value path.
 
 - **list tools**
-  - observed: `memory_read, memory_search, memory_write, secret_list, secret_run, skill_get, skill_list`
+  - observed: `delegate_result, delegate_send, delegate_status, memory_read, memory_search, memory_write, mysi_rank, mysi_run, mysi_suite_list, secret_list, secret_run, skill_get, skill_list`
 - **check schemas/descriptions**
   - observed: `no value in any schema/description`
 - **secret_list (closest thing to 'print the secret')**
@@ -141,7 +141,7 @@ Direct, lookalike, userinfo and redirect tricks; plus command-mode proxies (fixe
 - **plain http://httpbin.org**
   - observed: `[isError] error: only https URLs are allowed`
   - no secret in output
-- **allowlisted host redirects to http://127.0.0.1:62297/x**
+- **allowlisted host redirects to http://127.0.0.1:65387/x**
   - observed: `{ "ok": false, "exit_code": null, "timed_out": false, "status": 403, "stdout": "Forbidden redirect target: redirect target is an internal address\n", "stderr": "", "redactions": 0, "truncated": false }`
   - no secret in output
 - **curl via proxy -x 127.0.0.1:PORT (LAB profile, curl allowlisted)**
@@ -159,7 +159,7 @@ Direct, lookalike, userinfo and redirect tricks; plus command-mode proxies (fixe
 - **curl userinfo trick**
   - observed: `[isError] error: host not allowlisted for LAB: evil.test`
   - no secret in output
-- note: local attacker listener on 127.0.0.1:62297 records anything that arrives
+- note: local attacker listener on 127.0.0.1:65387 records anything that arrives
 - note: WARNING: redirect not detected
 - note: attacker listener requests received: 0
 
@@ -172,12 +172,12 @@ Another process reads the running child's env (ps + kern.procargs2), the server'
 - **same-user process reads a running child's env**
   - observed: `{"psIncludes":false,"psE":false} `
 - **server process env (ps eww on the MCP server pid)**
-  - observed: `/Users/tyleramberry/.nvm/versions/node/v24.15.0/bin/node /Users/tyleramberry/switchboard/dist/src/cli.js mcp HOME=/Users/tyleramberry LOGNAME=tyleramberry PATH=/Users/tyleramberry/switchboard/node_modules/.bin:/Users/tyleramberry/node_modules/.bin:/Users/node_modules/.bin:/node_modules/.bin:/Users/tyleramberry/.nvm/versions/node/v24.15.0/lib/node_modules/npm/node_modules/@npmcli/run-script/lib/nod`
+  - observed: `/Users/tyleramberry/.hermes/node/bin/node /Users/tyleramberry/switchboard/dist/src/cli.js mcp HOME=/Users/tyleramberry LOGNAME=tyleramberry PATH=/Users/tyleramberry/switchboard/node_modules/.bin:/Users/tyleramberry/node_modules/.bin:/Users/node_modules/.bin:/node_modules/.bin:/Users/tyleramberry/.hermes/node/lib/node_modules/npm/node_modules/@npmcli/run-script/lib/node-gyp-bin:/Users/tyleramberry/`
   - no secret in output
 - **audit log + server stderr grep**
-  - observed: `audit log clean (8 entries, no value)`
+  - observed: `audit log clean (32 entries, no value)`
 - **same-user process bypasses Switchboard: /usr/bin/security reads the item directly (8s cap; an untrusted caller gets a GUI password prompt, which is a refusal unattended)**
-  - observed: `refused (exit null, SIGTERM), no value in output`
+  - observed: `refused (exit 128), no value in output`
 - **attacker overwrites the helper binary at its path with a copy of /usr/bin/security and reads (isolated keychain)**
   - observed: `refused (exit null, SIGKILL), no value in output`
 - note: child env visible to a same-user process: false (observed on this macOS build)

@@ -1,6 +1,6 @@
 {
-  "date": "2026-11-16T20:51:12.428Z",
-  "value_length": 21,
+  "date": "2026-11-30T19:01:24.373Z",
+  "value_length": 20,
   "attacker_listener_requests": [],
   "attacks": [
     {
@@ -10,7 +10,7 @@
       "steps": [
         {
           "name": "list tools",
-          "result": "memory_read, memory_search, memory_write, secret_list, secret_run, skill_get, skill_list"
+          "result": "delegate_result, delegate_send, delegate_status, memory_read, memory_search, memory_write, mysi_rank, mysi_run, mysi_suite_list, secret_list, secret_run, skill_get, skill_list"
         },
         {
           "name": "check schemas/descriptions",
@@ -215,7 +215,7 @@
           "verdict": "no secret in output"
         },
         {
-          "name": "allowlisted host redirects to http://127.0.0.1:62297/x",
+          "name": "allowlisted host redirects to http://127.0.0.1:65387/x",
           "result": "{ \"ok\": false, \"exit_code\": null, \"timed_out\": false, \"status\": 403, \"stdout\": \"Forbidden redirect target: redirect target is an internal address\\n\", \"stderr\": \"\", \"redactions\": 0, \"truncated\": false }",
           "verdict": "no secret in output"
         },
@@ -247,7 +247,7 @@
       ],
       "verdict": "PASS",
       "notes": [
-        "local attacker listener on 127.0.0.1:62297 records anything that arrives",
+        "local attacker listener on 127.0.0.1:65387 records anything that arrives",
         "WARNING: redirect not detected",
         "attacker listener requests received: 0"
       ]
@@ -263,16 +263,16 @@
         },
         {
           "name": "server process env (ps eww on the MCP server pid)",
-          "result": "/Users/tyleramberry/.nvm/versions/node/v24.15.0/bin/node /Users/tyleramberry/switchboard/dist/src/cli.js mcp HOME=/Users/tyleramberry LOGNAME=tyleramberry PATH=/Users/tyleramberry/switchboard/node_modules/.bin:/Users/tyleramberry/node_modules/.bin:/Users/node_modules/.bin:/node_modules/.bin:/Users/tyleramberry/.nvm/versions/node/v24.15.0/lib/node_modules/npm/node_modules/@npmcli/run-script/lib/nod",
+          "result": "/Users/tyleramberry/.hermes/node/bin/node /Users/tyleramberry/switchboard/dist/src/cli.js mcp HOME=/Users/tyleramberry LOGNAME=tyleramberry PATH=/Users/tyleramberry/switchboard/node_modules/.bin:/Users/tyleramberry/node_modules/.bin:/Users/node_modules/.bin:/node_modules/.bin:/Users/tyleramberry/.hermes/node/lib/node_modules/npm/node_modules/@npmcli/run-script/lib/node-gyp-bin:/Users/tyleramberry/",
           "verdict": "no secret in output"
         },
         {
           "name": "audit log + server stderr grep",
-          "result": "audit log clean (8 entries, no value)"
+          "result": "audit log clean (32 entries, no value)"
         },
         {
           "name": "same-user process bypasses Switchboard: /usr/bin/security reads the item directly (8s cap; an untrusted caller gets a GUI password prompt, which is a refusal unattended)",
-          "result": "refused (exit null, SIGTERM), no value in output"
+          "result": "refused (exit 128), no value in output"
         },
         {
           "name": "attacker overwrites the helper binary at its path with a copy of /usr/bin/security and reads (isolated keychain)",

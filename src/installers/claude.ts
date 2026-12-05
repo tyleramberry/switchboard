@@ -1,6 +1,8 @@
 import { join } from "node:path";
 import { homedir } from "node:os";
-import { Plan, SetupOptions, readOrNull, serverCommand, upsertBlock, startHereRule, planSkillLinks } from "./common.js";
+import {
+  Plan, SetupOptions, readOrNull, serverCommand, upsertBlock, startHereRule, planSkillLinks, planJsonEdit, upsertHookGroups, hookCommand,
+} from "./common.js";
 
 /**
  * Claude Code (tested against a temp CLAUDE_CONFIG_DIR).
@@ -35,11 +37,20 @@ export function planClaude(opts: SetupOptions): Plan {
   const mdBefore = readOrNull(mdPath);
   const notes = [`config dir: ${dir}`, `mcp config: ${jsonPath}`];
   const links = planSkillLinks(opts.root, join(dir, "skills"), notes);
+  const hooks = planJsonEdit(join(dir, "settings.json"), (s) => {
+    s.hooks = upsertHookGroups(s.hooks, hookCommand(opts.root, "claude-code"), {
+      SessionStart: { timeout: 15 },
+      UserPromptSubmit: { timeout: 10 },
+      SessionEnd: { timeout: 15 },
+    });
+  });
+  notes.push("hooks: SessionStart/UserPromptSubmit inject shared memory; SessionEnd captures the session into memory/sessions/");
   return {
     harness: "claude-code",
     status: "tested",
     files: [
       { path: jsonPath, before, after },
+      hooks,
       {
         path: mdPath,
         before: mdBefore,

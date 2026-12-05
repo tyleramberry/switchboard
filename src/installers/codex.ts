@@ -1,6 +1,8 @@
 import { join } from "node:path";
 import { homedir } from "node:os";
-import { Plan, SetupOptions, readOrNull, serverCommand, upsertBlock, startHereRule, planSkillLinks } from "./common.js";
+import {
+  Plan, SetupOptions, readOrNull, serverCommand, upsertBlock, startHereRule, planSkillLinks, planJsonEdit, upsertHookGroups, hookCommand,
+} from "./common.js";
 
 const TOML_START = "# switchboard:start (managed by `switchboard setup codex`)";
 const TOML_END = "# switchboard:end";
@@ -41,11 +43,20 @@ export function planCodex(opts: SetupOptions): Plan {
   const mdPath = join(dir, "AGENTS.md");
   const mdBefore = readOrNull(mdPath);
   const notes = [`config dir: ${dir}`, "UNTESTED: codex is not installed on this machine"];
+  const hooks = planJsonEdit(join(dir, "hooks.json"), (h) => {
+    h.hooks = upsertHookGroups(h.hooks, hookCommand(opts.root, "codex"), {
+      SessionStart: { timeout: 15 },
+      UserPromptSubmit: { timeout: 10 },
+      SessionEnd: { timeout: 3 },
+    });
+  });
+  if (hooks.before !== hooks.after) notes.push("hooks: new or changed hooks are skipped until you trust them once: run `codex`, open /hooks, trust the Switchboard hooks");
   return {
     harness: "codex",
     status: "UNTESTED",
     files: [
       { path: tomlPath, before, after },
+      hooks,
       { path: mdPath, before: mdBefore, after: upsertBlock(mdBefore, startHereRule(opts.root)) },
     ],
     links: planSkillLinks(opts.root, join(dir, "skills"), notes),

@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { existsSync, lstatSync, mkdirSync, readlinkSync, rmSync, symlinkSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import YAML from "yaml";
-import { Plan, SetupOptions, readOrNull, serverCommand, upsertBlock, startHereRule } from "./common.js";
+import { Plan, LinkChange, SetupOptions, readOrNull, serverCommand, upsertBlock, startHereRule } from "./common.js";
 
 /**
  * Hermes Agent (tested against a temp HERMES_HOME).
@@ -32,9 +32,29 @@ export function planHermes(opts: SetupOptions): Plan {
     if (ext && YAML.isSeq(ext)) (ext as YAML.YAMLSeq).add(skillsDir);
     else doc.setIn(["skills", "external_dirs"], doc.createNode([skillsDir]));
   }
+  const enabled = doc.getIn(["plugins", "enabled"]);
+  const enabledList: string[] = enabled && YAML.isSeq(enabled) ? (enabled as any).toJSON() : [];
+  if (!enabledList.includes(HERMES_CONTEXT_PLUGIN_ID)) {
+    if (enabled && YAML.isSeq(enabled)) (enabled as YAML.YAMLSeq).add(HERMES_CONTEXT_PLUGIN_ID);
+    else doc.setIn(["plugins", "enabled"], doc.createNode([HERMES_CONTEXT_PLUGIN_ID]));
+  }
   let after = String(doc);
   if (before !== null && after === before) after = before;
   const soulBefore = readOrNull(soulPath);
+  const notes = [`config dir: ${dir}`, "context plugin: injects shared memory each turn and captures the session; restart Hermes to load it"];
+  const links: LinkChange[] = [];
+  const source = join(repoRoot(), "plugins", "hermes-switchboard-context");
+  const dest = join(dir, "plugins", HERMES_CONTEXT_PLUGIN_ID);
+  let st;
+  try {
+    st = lstatSync(dest);
+  } catch {
+    st = null;
+  }
+  if (!st) links.push({ link: dest, target: source });
+  else if (!(st.isSymbolicLink() && resolve(dirname(dest), readlinkSync(dest)) === source)) {
+    notes.push(`${dest} already exists and is not Switchboard's link; left alone`);
+  }
   return {
     harness: "hermes",
     status: "tested",
@@ -42,10 +62,13 @@ export function planHermes(opts: SetupOptions): Plan {
       { path: cfgPath, before, after },
       { path: soulPath, before: soulBefore, after: upsertBlock(soulBefore, startHereRule(opts.root)) },
     ],
-    links: [],
-    notes: [`config dir: ${dir}`],
+    links,
+    notes,
   };
 }
+
+/** The Hermes agent plugin (Python) that runs `switchboard hook hermes`. */
+export const HERMES_CONTEXT_PLUGIN_ID = "switchboard-context";
 
 /** The desktop plugin id. The installed folder name must equal it. */
 export const HERMES_PLUGIN_ID = "switchboard-inbox";

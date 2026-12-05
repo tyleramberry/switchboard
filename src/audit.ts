@@ -76,6 +76,8 @@ export const AUDIT_ACTIONS = [
   "skill_get",
   "inbox_submit",
   "inbox_decide",
+  "session_capture",
+  "auto_context",
 ] as const;
 
 const DEFAULT_LIMIT = 100;

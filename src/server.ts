@@ -444,8 +444,8 @@ function tool(sb: Switchboard, fn: (args: any) => Promise<unknown>) {
   };
 }
 
-export function buildServer(sb: Switchboard): McpServer {
-  const server = new McpServer({ name: "switchboard", version: VERSION });
+export function buildServer(sb: Switchboard, opts: { instructions?: string } = {}): McpServer {
+  const server = new McpServer({ name: "switchboard", version: VERSION }, opts.instructions ? { instructions: opts.instructions } : undefined);
 
   server.registerTool(
     "memory_write",
@@ -648,6 +648,8 @@ export function buildServer(sb: Switchboard): McpServer {
 
 export async function serveStdio(root: string): Promise<void> {
   const sb = new Switchboard({ root });
-  const server = buildServer(sb);
+  const { mcpInstructions } = await import("./context.js");
+  const instructions = (await sb.scrubber()).scrub(mcpInstructions(sb)).text;
+  const server = buildServer(sb, { instructions });
   await server.connect(new StdioServerTransport());
 }

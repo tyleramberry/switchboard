@@ -12,6 +12,9 @@ import { syncCli } from "./sync.js";
 import { delegateCli } from "./delegate.js";
 import { mysiCli } from "./mysi.js";
 import { todoCli } from "./todos.js";
+import { hookCli, runHook } from "./context.js";
+import { captureSessions } from "./capture.js";
+import { autoCli, runAutopilotSetup } from "./autopilot.js";
 
 const USAGE = `switchboard ${VERSION}
 
@@ -24,6 +27,14 @@ Usage:
       --config-dir <dir>     target config dir (default: the harness's own, e.g. ~/.hermes)
   switchboard setup hermes-plugin [--dry-run] [--config-dir <dir>]
                                            install the Switchboard Inbox desktop plugin for Hermes Desktop
+  switchboard setup autopilot [--dry-run] [--interval S] [--uninstall]
+                                           launchd job: capture sessions, re-link skills, sync Home every 10 min
+  switchboard auto [--no-sync] [--json]    one autopilot pass now
+  switchboard capture [--all] [--json]     capture harness sessions into memory/sessions/ now
+  switchboard context [--cwd D] [--prompt P] [--harness H]
+                                           print the auto-context a hook would inject (for checking)
+  switchboard hook <harness> [--format json|text]
+                                           harness hook entry (event JSON on stdin); installed by setup
   switchboard secret list                  names, purposes, present?  (never values)
   switchboard secret set <NAME>            store a value read from stdin (keychain or 1password backend)
   switchboard secret delete <NAME>
@@ -201,6 +212,16 @@ export async function main(argv: string[]): Promise<number> {
         const harness = args.shift();
         if (!harness) throw new Error("setup needs a harness name");
         if (harness === "hermes-plugin") return runHermesPluginSetup({ root, configDir, dryRun, log: (s) => console.log(s) });
+        if (harness === "autopilot") {
+          const interval = flag(args, "--interval");
+          return runAutopilotSetup({
+            root,
+            dryRun,
+            uninstall: bool(args, "--uninstall"),
+            intervalSec: interval === undefined ? undefined : Number(interval),
+            log: (s) => console.log(s),
+          });
+        }
         return await runSetup(harness, { root, configDir, dryRun, log: (s) => console.log(s) });
       }
       case "doctor": {
@@ -278,6 +299,35 @@ export async function main(argv: string[]): Promise<number> {
         return await mysiCli(root, args);
       case "todo":
         return await todoCli(root, args);
+      case "hook":
+        return await hookCli(root, args);
+      case "auto":
+        return await autoCli(root, args);
+      case "capture": {
+        const all = bool(args, "--all");
+        const json = bool(args, "--json");
+        const sb = new Switchboard({ root });
+        try {
+          const r = captureSessions(root, { scrubber: await sb.scrubber(), ...(all ? { sinceMs: 0 } : {}) });
+          if (r.written.length) await sb.recordAudit({ action: "session_capture", outcome: "ok", harness: "cli", summary: `${r.written.length} session note(s) captured` });
+          if (json) console.log(JSON.stringify(r, null, 2));
+          else {
+            console.log(`scanned ${r.scanned} session(s): ${r.written.length} note(s) written, ${r.skipped} skipped (one-shot or ignored), ${r.removed.length} renamed`);
+            for (const w of r.written) console.log(`  memory/${w}`);
+          }
+        } finally {
+          sb.close();
+        }
+        return 0;
+      }
+      case "context": {
+        const cwd = flag(args, "--cwd") ?? process.cwd();
+        const prompt = flag(args, "--prompt");
+        const harness = flag(args, "--harness") ?? "cli";
+        const text = await runHook(root, harness, { hook_event_name: "SessionStart", session_id: `cli-${process.pid}`, cwd, prompt });
+        console.log(text || "(nothing to inject)");
+        return 0;
+      }
       case "search": {
         const sb = new Switchboard({ root });
         console.log(JSON.stringify(sb.memory.search(args.join(" ")), null, 2));

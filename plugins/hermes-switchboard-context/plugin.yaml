@@ -1,0 +1,7 @@
+name: switchboard-context
+version: "0.1.0"
+description: Switchboard auto-context. Injects shared Home memory on the first turn and when a message matches a note; captures the session into Home when it ends.
+author: Tyler Amberry
+hooks:
+  - pre_llm_call
+  - on_session_end

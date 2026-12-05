@@ -59,3 +59,23 @@ that unblocked work; all are reversible.
    out-of-band edit. The form cannot turn on `unsafe_allow_interpreter`. Home git commits only
    happen through the explicit Commit changes button. The activity log (plan section 7) is
    deferred.
+
+## 2026-12-05 (automatic memory)
+
+10. **Handoff and context are mechanisms, not instructions.** Sprint 5 relied on a "start
+    here" rule asking each agent to call `memory_search` and to write handoffs; nothing
+    happened when a model skipped it. Now `switchboard setup` installs harness hooks
+    (Claude Code `settings.json`, Codex `hooks.json`, a Hermes `pre_llm_call` /
+    `on_session_end` plugin) that run `switchboard hook <harness>`: session start injects
+    recent handoffs and sessions, every message auto-searches memory, and session end
+    captures the session into `memory/sessions/`. A launchd job (`switchboard setup
+    autopilot`) captures idle sessions, re-links skills and syncs every 10 minutes.
+    Session notes are built deterministically from the transcript (what was asked, files
+    changed, last reply). Rejected: summarising with a model (costs money on every
+    session, adds a network dependency to a hook, and can invent things), and capturing
+    only on session end (Claude Desktop and Hermes sessions rarely end, so the next
+    harness's start hook also captures every other session that changed). Rejected
+    injecting whole notes: start context is capped at about 3.5k characters, per-message
+    matches at 1.8k and need at least two keyword hits, so a hook never floods the prompt.
+    Transcript formats are not stable interfaces; every reader is defensive and an
+    unreadable session is skipped, never fatal.

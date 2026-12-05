@@ -80,10 +80,10 @@ const CSP = [
 
 /**
  * CSP for an embed view (`/inbox?embed=1` or `/?embed=1`): the same locked-down policy, except
- * framing is permitted from the local machine (the Hermes Desktop app window). The default
+ * framing is permitted from the local machine (the Hermes Desktop window is a file:// page). The default
  * non-embed view keeps `frame-ancestors 'none'`; the strict policy is never widened implicitly.
  */
-const EMBED_CSP = CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self' http://127.0.0.1:* http://localhost:*");
+const EMBED_CSP = CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self' http://127.0.0.1:* http://localhost:* file:");
 
 /** Runtime discovery record written to `.switchboard/ui-session.json` (mode 0600) by `switchboard ui`. */
 export interface UiSession {
@@ -695,7 +695,7 @@ export async function startUi(opts: UiOptions): Promise<UiHandle> {
     }
   };
 
-  const send = async (res: ServerResponse, status: number, body: unknown) => {
+  const send = async (res: ServerResponse, status: number, body: unknown, extra: Record<string, string> = {}) => {
     const sc = await scrubberSafe();
     let text = JSON.stringify(body);
     if (sc) text = sc.scrub(text).text;
@@ -708,6 +708,7 @@ export async function startUi(opts: UiOptions): Promise<UiHandle> {
       "content-type": "application/json; charset=utf-8",
       "cache-control": "no-store",
       "x-content-type-options": "nosniff",
+      ...extra,
     });
     res.end(text);
   };
@@ -831,16 +832,33 @@ export async function startUi(opts: UiOptions): Promise<UiHandle> {
         res.writeHead(421, { "content-type": "text/plain" });
         return res.end("bad host");
       }
+      const url = new URL(req.url ?? "/", `http://${host}`);
       const origin = req.headers.origin;
-      if (origin !== undefined && !allowedHosts.map((h) => `http://${h}`).includes(origin.toLowerCase())) {
+      // Hermes Desktop loads its renderer from file://, so its plugin's fetches carry `Origin: null`.
+      // That opaque origin is allowed for the inbox API only, and the token is still required.
+      const nullInbox = origin === "null" && (url.pathname === "/api/inbox" || url.pathname.startsWith("/api/inbox/"));
+      const cors: Record<string, string> = nullInbox ? { "access-control-allow-origin": "null", vary: "Origin" } : {};
+      if (origin !== undefined && !nullInbox && !allowedHosts.map((h) => `http://${h}`).includes(origin.toLowerCase())) {
         res.writeHead(403, { "content-type": "text/plain" });
         return res.end("cross-origin request refused");
       }
-      const url = new URL(req.url ?? "/", `http://${host}`);
+      if (req.method === "OPTIONS") {
+        if (!nullInbox) {
+          res.writeHead(405);
+          return res.end();
+        }
+        res.writeHead(204, {
+          ...cors,
+          "access-control-allow-methods": "GET, POST",
+          "access-control-allow-headers": "x-switchboard-token, content-type",
+          "access-control-max-age": "600",
+        });
+        return res.end();
+      }
       if (url.pathname.startsWith("/api/")) {
         const got = Buffer.from(String(req.headers["x-switchboard-token"] ?? ""));
         if (got.length !== tokenBuf.length || !timingSafeEqual(got, tokenBuf)) {
-          return await send(res, 401, { error: "missing or bad token; open the URL printed by `switchboard ui`" });
+          return await send(res, 401, { error: "missing or bad token; open the URL printed by `switchboard ui`" }, cors);
         }
         try {
           const seg = url.pathname.split("/").filter(Boolean);
@@ -849,7 +867,7 @@ export async function startUi(opts: UiOptions): Promise<UiHandle> {
             return await sendArtifact(res, decodeURIComponent(seg[3]), decodeURIComponent(seg[4]));
           }
           const [status, body] = await route(req, url);
-          return await send(res, status, body);
+          return await send(res, status, body, cors);
         } catch (e) {
           const status =
             e instanceof HttpError ? e.status
@@ -859,7 +877,7 @@ export async function startUi(opts: UiOptions): Promise<UiHandle> {
             : e instanceof PolicyError ? 422
             : e instanceof ManifestError ? 422
             : 500;
-          return await send(res, status, { error: (e as Error).message });
+          return await send(res, status, { error: (e as Error).message }, cors);
         }
       }
       if (req.method !== "GET" && req.method !== "HEAD") {

@@ -38,6 +38,14 @@ The plugin resolves the running UI's `{ url, token }` in this order:
 
 Start the server with `switchboard ui` (default port `7337`; override with `--port`).
 
+If a request fails (UI not running yet, restarted with a new token, folder granted later), the
+plugin re-reads the session and retries on its next 5 s poll, so no plugin reload is needed. The
+pane says what to do: start `switchboard ui --no-open`, or grant `~/agent-home`.
+
+Hermes Desktop loads its window from `file://`, so the plugin's requests carry `Origin: null`.
+The UI server allows that origin for `/api/inbox` only (with CORS headers; the token is still
+required) and lets `file:` pages frame `/inbox?embed=1`. Every other API path still refuses it.
+
 ## Files
 
 | File | Purpose |

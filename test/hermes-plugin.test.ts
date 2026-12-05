@@ -93,6 +93,46 @@ test("ui: /inbox?embed=1 widens framing to localhost; the default view stays str
   }
 });
 
+test("ui: the Hermes window (Origin: null) may call /api/inbox only, with CORS and the token", async () => {
+  const kc = tempKeychain();
+  const home = tempHome();
+  writeTestManifest(home.root);
+  const ui = await startUi({ root: home.root, port: 0, store: new KeychainStore(kc.path) });
+  try {
+    const base = `http://127.0.0.1:${ui.port}`;
+    const pre = await fetch(`${base}/api/inbox`, {
+      method: "OPTIONS",
+      headers: { origin: "null", "access-control-request-method": "GET", "access-control-request-headers": "x-switchboard-token" },
+    });
+    assert.equal(pre.status, 204);
+    assert.equal(pre.headers.get("access-control-allow-origin"), "null");
+    assert.match(pre.headers.get("access-control-allow-headers") ?? "", /x-switchboard-token/);
+
+    const ok = await fetch(`${base}/api/inbox?view=open`, { headers: { origin: "null", "x-switchboard-token": ui.token } });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.headers.get("access-control-allow-origin"), "null");
+    assert.ok(Array.isArray((await ok.json()).cards));
+
+    const noToken = await fetch(`${base}/api/inbox`, { headers: { origin: "null" } });
+    assert.equal(noToken.status, 401, "the token is still required");
+    assert.equal(noToken.headers.get("access-control-allow-origin"), "null", "so the plugin can read the 401");
+
+    const todos = await fetch(`${base}/api/todos`, { headers: { origin: "null", "x-switchboard-token": ui.token } });
+    assert.equal(todos.status, 403, "Origin: null reaches nothing but the inbox");
+    const preTodos = await fetch(`${base}/api/todos`, { method: "OPTIONS", headers: { origin: "null" } });
+    assert.equal(preTodos.status, 403);
+    const evil = await fetch(`${base}/api/inbox`, { headers: { origin: "https://evil.example", "x-switchboard-token": ui.token } });
+    assert.equal(evil.status, 403);
+
+    const embed = await fetch(`${base}/inbox?embed=1`);
+    assert.match(embed.headers.get("content-security-policy") ?? "", /frame-ancestors [^;]*file:/, "the file:// Hermes window may frame the embed view");
+  } finally {
+    await ui.close();
+    kc.cleanup();
+    home.cleanup();
+  }
+});
+
 test("setup hermes-plugin: dry run writes nothing, real install symlinks, and is idempotent", () => {
   const base = mkdtempSync(join(tmpdir(), "sb-hp-"));
   const cfg = join(base, "hermes");

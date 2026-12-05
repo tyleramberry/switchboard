@@ -58,36 +58,69 @@ async function api(session, path, init) {
   return res.json()
 }
 
-/** Resolve the running UI's { url, token } without copy-pasting, when the folder is granted. */
-async function discoverSession(ctx) {
+/**
+ * Resolve the running UI's { url, token } without copy-pasting, when the folder is granted.
+ * `skipSaved` ignores a stored session that just failed (its token belongs to an old launch).
+ */
+async function discoverSession(ctx, skipSaved) {
   const saved = ctx.storage.get('uiSession')
-  if (saved && saved.url && saved.token) return saved
+  if (!skipSaved && saved && saved.url && saved.token) return { url: saved.url, token: saved.token, source: 'storage', folders: 0 }
+  let folders = []
   try {
-    const folders = typeof ctx.files?.folders === 'function' ? await ctx.files.folders() : []
+    folders = typeof ctx.files?.folders === 'function' ? await ctx.files.folders() : []
     for (const f of folders) {
       for (const rel of SESSION_PATHS) {
         const r = await ctx.files.readText(f.id, rel)
         if (r && r.ok && r.text) {
           const parsed = JSON.parse(r.text)
-          if (parsed && parsed.url && parsed.token) return { url: parsed.url, token: parsed.token }
+          if (parsed && parsed.url && parsed.token) return { url: parsed.url, token: parsed.token, source: 'file', folders: folders.length }
         }
       }
     }
   } catch {
     /* discovery is best effort; fall through to the bare URL */
   }
-  return { url: DEFAULT_URL, token: '' }
+  return { url: DEFAULT_URL, token: '', source: 'none', folders: folders.length }
 }
 
+/** Turn a failed request into the one thing Tyler should do about it. */
+function explain(e, session) {
+  const msg = e && e.message ? e.message : String(e)
+  if (e instanceof TypeError || /failed to fetch|networkerror|load failed/i.test(msg)) {
+    return `Switchboard UI is not running at ${base(session.url)}. Start it: switchboard ui --no-open`
+  }
+  if (msg.startsWith('401')) {
+    if (session.source === 'none' && !session.folders) {
+      return 'No token yet. Grant the Switchboard Home folder (~/agent-home) under Capabilities -> Plugins -> Folder access.'
+    }
+    if (session.source === 'none') return 'Switchboard UI is not running (no ui-session.json in the granted folder). Start it: switchboard ui --no-open'
+    return 'The UI token is from an old launch. Restart switchboard ui; the plugin reconnects on its own.'
+  }
+  if (msg.startsWith('403')) return 'Switchboard refused the Hermes window. Update Switchboard (it must allow Origin: null for /api/inbox).'
+  return msg
+}
+
+let lastDiscovery = 0
+
 async function refresh(ctx) {
-  const session = sessionAtom.get()
+  let session = sessionAtom.get()
   if (!session) return
   try {
     const data = await api(session, '/api/inbox?view=open')
     cardsAtom.set(Array.isArray(data.cards) ? data.cards : [])
     statusAtom.set({ ready: true, error: null, lastSync: Date.now() })
   } catch (e) {
-    statusAtom.set({ ready: false, error: e && e.message ? e.message : String(e), lastSync: Date.now() })
+    // `switchboard ui` mints a new token (and maybe port) every launch, so re-discover and retry once.
+    if (Date.now() - lastDiscovery > 4000) {
+      lastDiscovery = Date.now()
+      const next = await discoverSession(ctx, session.source === 'storage')
+      if (next.url !== session.url || next.token !== session.token) {
+        sessionAtom.set(next)
+        return refresh(ctx)
+      }
+      session = next
+    }
+    statusAtom.set({ ready: false, error: explain(e, session), lastSync: Date.now() })
   }
 }
 
@@ -212,8 +245,7 @@ function FocusView({ ctx }) {
       style: S.meta,
       children: [
         jsx('div', { children: `Not connected: ${status.error}` }),
-        jsx('div', { children: 'Start `switchboard ui`, then grant this plugin the Switchboard Home folder (Capabilities -> Plugins -> Folder access) so it can read .switchboard/ui-session.json.' }),
-        jsx('div', { children: `Or set a session in plugin storage: url ${DEFAULT_URL} + token.` }),
+        jsx('div', { children: 'Retrying every 5s.' }),
       ],
     })
   } else if (!card) {
@@ -281,7 +313,8 @@ export default {
   name: 'Switchboard Inbox',
   register(ctx) {
     // Resolve the connection once at load, then poll gently (5s). onDispose clears the interval.
-    void discoverSession(ctx).then((s) => {
+    void discoverSession(ctx, false).then((s) => {
+      lastDiscovery = Date.now()
       sessionAtom.set(s)
       void refresh(ctx)
     })

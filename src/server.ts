@@ -542,6 +542,11 @@ export function buildServer(sb: Switchboard): McpServer {
         to: z.enum(HARNESSES).describe("target harness: claude-code, hermes, codex, grokbot, buzz"),
         task: z.string().min(1).max(20000),
         from: z.string().max(64).optional().describe("harness sending the task (default hermes)"),
+        target: z
+          .string()
+          .max(200)
+          .optional()
+          .describe("grokbot: bot name; buzz: channel uuid, optionally <channel>@<agent>. Defaults to SWITCHBOARD_GROKBOT_BOT / SWITCHBOARD_BUZZ_CHANNEL"),
         context_query: z.string().max(500).optional().describe("auto-pull the most relevant Home memory notes"),
         context_notes: z.array(z.string().max(500)).max(20).optional().describe("memory note paths to include as context"),
         workdir: z.string().max(4096).optional().describe("absolute working directory for the child"),
@@ -554,6 +559,7 @@ export function buildServer(sb: Switchboard): McpServer {
         to: a.to,
         task: a.task,
         from: a.from,
+        target: a.target,
         contextQuery: a.context_query,
         contextNotes: a.context_notes,
         workdir: a.workdir,
@@ -608,7 +614,7 @@ export function buildServer(sb: Switchboard): McpServer {
     tool(sb, async (a) => {
       const r = sb.delegateStatus(a.id);
       return {
-        id: r.id, status: r.status, from: r.fromHarness, to: r.toHarness,
+        id: r.id, status: r.status, from: r.fromHarness, to: r.toHarness, target: r.target,
         error: r.error, exitCode: r.exitCode, createdAt: r.createdAt, completedAt: r.completedAt,
       };
     }),

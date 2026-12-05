@@ -42,6 +42,10 @@ export const DELEGATE_LIMITS = {
   minTimeoutMs: 1_000,
   maxTimeoutMs: 3_600_000,
   listLimit: 200,
+  target: 200,
+  /** Chat harnesses: how often to re-read the thread, and how long replies must stay unchanged. */
+  pollMs: 5_000,
+  settleMs: 20_000,
 } as const;
 
 const ID_RE = /^dl_[0-9a-f]{12}$/;
@@ -70,12 +74,16 @@ export interface Delegation {
   startedAt: string | null;
   completedAt: string | null;
   timeoutMs: number;
+  /** Bot or channel a chat harness was messaged on ("" for CLI harnesses). */
+  target: string;
 }
 
 export interface DelegateSendInput {
   to: string;
   task: string;
   from?: string;
+  /** Chat harnesses only: the bot (grokbot) or channel (buzz, optionally `<channel>@<agent>`). */
+  target?: string;
   contextQuery?: string;
   contextNotes?: string[];
   workdir?: string;
@@ -88,46 +96,205 @@ export interface HarnessCommand {
   args: string[];
 }
 
-/** A harness CLI adapter. `argv` always builds a full argv array; nothing is shell-parsed. */
-export interface HarnessAdapter {
+interface AdapterBase {
   name: Harness;
   /** Binary path/name, honouring a per-harness override env var (used by tests). */
   bin: (env: NodeJS.ProcessEnv) => string;
-  argv: (bin: string, prompt: string) => string[];
   /** Shown when the binary is missing, so the failure is actionable. */
   installHint: string;
 }
 
+/** A one-shot CLI: the prompt goes in as argv, the answer comes back on stdout. */
+export interface ExecAdapter extends AdapterBase {
+  kind: "exec";
+  argv: (bin: string, prompt: string) => string[];
+}
+
+/** What a chat harness reported back for the message Switchboard sent. */
+export interface SentRef {
+  /** Message/event id of the sent message, when the CLI reports one. */
+  ref: string | null;
+  /** Our own author id (e.g. a Nostr pubkey), so our message is never read back as the reply. */
+  author: string | null;
+}
+
+/** One read of a chat conversation. */
+export interface ChatRead {
+  cursor: string | null;
+  replies: string[];
+}
+
+/**
+ * A chat harness: the agent lives behind a messaging CLI, so delegation sends the prompt as a
+ * message, then polls the conversation until the agent's replies stop changing.
+ */
+export interface ChatAdapter extends AdapterBase {
+  kind: "chat";
+  /** Env var holding the default target when `--target` is not given. */
+  targetEnv: string;
+  targetHint: string;
+  /** Read the conversation once before sending to get a cursor (grokbot). */
+  preRead: boolean;
+  /** Each read returns only entries after the cursor (true) or the whole thread (false). */
+  delta: boolean;
+  sendArgv: (bin: string, target: string, prompt: string, env: NodeJS.ProcessEnv) => string[];
+  parseSend: (stdout: string) => SentRef;
+  readArgv: (bin: string, target: string, state: { cursor: string | null; sent: SentRef | null }) => string[];
+  parseRead: (stdout: string, ctx: { sent: SentRef | null; prompt: string; sentAtMs: number }) => ChatRead;
+  /** Extra env the child needs (never credentials). */
+  env?: Record<string, string>;
+}
+
+export type HarnessAdapter = ExecAdapter | ChatAdapter;
+
+const HEX64 = /^[0-9a-f]{64}$/i;
+
+function parseJson(stdout: string): any {
+  const s = stdout.trim();
+  if (!s) return null;
+  try {
+    return JSON.parse(s);
+  } catch {
+    // some CLIs print JSON lines; take the last parseable line
+    for (const line of s.split("\n").reverse()) {
+      try {
+        return JSON.parse(line);
+      } catch {
+        /* keep looking */
+      }
+    }
+    return null;
+  }
+}
+
+/** Depth-first walk over every object in a parsed JSON value. */
+function* objects(v: any, depth = 0): Generator<Record<string, any>> {
+  if (depth > 8 || v === null || typeof v !== "object") return;
+  if (Array.isArray(v)) {
+    for (const x of v) yield* objects(x, depth + 1);
+    return;
+  }
+  yield v;
+  for (const x of Object.values(v)) yield* objects(x, depth + 1);
+}
+
+function eventId(o: Record<string, any>): string | null {
+  for (const k of ["id", "event_id", "eventId"]) if (typeof o[k] === "string" && HEX64.test(o[k])) return o[k];
+  return null;
+}
+
+function eventAuthor(o: Record<string, any>): string | null {
+  for (const k of ["pubkey", "author", "sender"]) if (typeof o[k] === "string" && o[k]) return o[k];
+  return null;
+}
+
+/** Split a buzz target `<channel>[@<agent>]`; the agent falls back to SWITCHBOARD_BUZZ_AGENT. */
+export function buzzTarget(target: string, env: NodeJS.ProcessEnv): { channel: string; agent: string } {
+  const at = target.indexOf("@");
+  const channel = (at === -1 ? target : target.slice(0, at)).trim();
+  const agent = (at === -1 ? env.SWITCHBOARD_BUZZ_AGENT ?? "" : target.slice(at + 1)).trim().replace(/^@/, "");
+  return { channel, agent };
+}
+
 export const ADAPTERS: Record<Harness, HarnessAdapter> = {
   "claude-code": {
+    kind: "exec",
     name: "claude-code",
     bin: (e) => e.SWITCHBOARD_CLAUDE_BIN || "claude",
     argv: (bin, prompt) => [bin, "-p", prompt, "--output-format", "text"],
     installHint: "npm i -g @anthropic-ai/claude-code",
   },
   hermes: {
+    kind: "exec",
     name: "hermes",
     bin: (e) => e.SWITCHBOARD_HERMES_BIN || "hermes",
     argv: (bin, prompt) => [bin, "chat", "-q", prompt],
     installHint: "install Hermes Agent and put `hermes` on PATH",
   },
   codex: {
+    kind: "exec",
     name: "codex",
     bin: (e) => e.SWITCHBOARD_CODEX_BIN || "codex",
     argv: (bin, prompt) => [bin, "exec", prompt],
     installHint: "npm i -g @openai/codex",
   },
+  // Grok Bot has no first-party CLI; bots run on a cloud computer behind the desktop app.
+  // `gbot` (npm grok-bot-cli) reuses the signed-in desktop session to message a bot.
   grokbot: {
+    kind: "chat",
     name: "grokbot",
-    bin: (e) => e.SWITCHBOARD_GROKBOT_BIN || "grokbot",
-    argv: (bin, prompt) => [bin, "-p", prompt],
-    installHint: "install the Grokbot CLI on this Mac and set SWITCHBOARD_GROKBOT_BIN to its path",
+    bin: (e) => e.SWITCHBOARD_GROKBOT_BIN || "gbot",
+    installHint: "npm i -g grok-bot-cli (the `gbot` CLI; sign in to the Grok Bot desktop app once), or set SWITCHBOARD_GROKBOT_BIN",
+    targetEnv: "SWITCHBOARD_GROKBOT_BOT",
+    targetHint: "pass --target <bot name> or set SWITCHBOARD_GROKBOT_BOT (list bots with `gbot bots list`)",
+    preRead: true,
+    delta: true,
+    sendArgv: (bin, bot, prompt) => [bin, "send", "--json", bot, "--", prompt],
+    parseSend: (stdout) => {
+      const j = parseJson(stdout);
+      return { ref: typeof j?.messageId === "string" ? j.messageId : null, author: null };
+    },
+    readArgv: (bin, bot, { cursor }) => [bin, "thread", "--json", ...(cursor ? ["--after", cursor] : []), bot],
+    parseRead: (stdout, { prompt, sentAtMs }) => {
+      const j = parseJson(stdout);
+      const entries: any[] = Array.isArray(j?.transcript?.entries) ? j.transcript.entries : [];
+      const replies = entries
+        .filter((e) => typeof e?.text === "string" && e.text.trim())
+        .filter((e) => (e.role ? !/^(user|human|system)$/i.test(e.role) : e.kind === "message"))
+        .filter((e) => !/tool|reason|think/i.test(String(e.kind ?? "")))
+        // a gapReset snapshot can include turns from before this delegation
+        .filter((e) => typeof e.timestampMs !== "number" || e.timestampMs >= sentAtMs - 2_000)
+        .filter((e) => e.text.trim() !== prompt.trim())
+        .map((e) => String(e.text));
+      return { cursor: typeof j?.cursor === "string" ? j.cursor : null, replies };
+    },
   },
+  // Buzz is a Nostr relay chat; its agents (buzz-acp) answer @mentions in a channel thread.
   buzz: {
+    kind: "chat",
     name: "buzz",
     bin: (e) => e.SWITCHBOARD_BUZZ_BIN || "buzz",
-    argv: (bin, prompt) => [bin, "run", prompt],
-    installHint: "install the Buzz CLI on this Mac and set SWITCHBOARD_BUZZ_BIN to its path",
+    installHint: "install the Buzz CLI and pair it with `buzz auth desktop pair` (approve in Buzz), or set SWITCHBOARD_BUZZ_BIN",
+    targetEnv: "SWITCHBOARD_BUZZ_CHANNEL",
+    targetHint: "pass --target <channel-uuid>[@<agent>] or set SWITCHBOARD_BUZZ_CHANNEL (list channels with `buzz channels list`)",
+    preRead: false,
+    delta: false,
+    env: { BUZZ_OUTPUT_FORMAT: "json" },
+    sendArgv: (bin, target, prompt, env) => {
+      const { channel, agent } = buzzTarget(target, env);
+      const content = agent ? `@${agent} ${prompt}` : prompt;
+      return [bin, "messages", "send", "--channel", channel, `--content=${content}`];
+    },
+    parseSend: (stdout) => {
+      const j = parseJson(stdout);
+      for (const o of objects(j)) {
+        const id = eventId(o);
+        if (id) return { ref: id, author: eventAuthor(o) };
+      }
+      return { ref: null, author: null };
+    },
+    readArgv: (bin, target, { sent }) => {
+      const { channel } = buzzTarget(target, {});
+      return [bin, "messages", "thread", "--channel", channel, "--event", sent?.ref ?? ""];
+    },
+    parseRead: (stdout, { sent, prompt }) => {
+      const j = parseJson(stdout);
+      const seen = new Set<string>();
+      const msgs: { at: number; text: string }[] = [];
+      for (const o of objects(j)) {
+        const id = eventId(o);
+        if (!id || seen.has(id) || typeof o.content !== "string") continue;
+        seen.add(id);
+        if (id === sent?.ref) continue;
+        const author = eventAuthor(o);
+        if (sent?.author && author === sent.author) continue;
+        if (o.content.trim() === prompt.trim() || o.content.trim().endsWith(prompt.trim())) continue;
+        if (!o.content.trim()) continue;
+        msgs.push({ at: Number(o.created_at ?? o.createdAt ?? 0), text: o.content });
+      }
+      msgs.sort((a, b) => a.at - b.at);
+      return { cursor: null, replies: msgs.map((m) => m.text) };
+    },
   },
 };
 
@@ -150,7 +317,9 @@ export function childEnv(env: NodeJS.ProcessEnv, homeRoot: string, extra: Record
     SWITCHBOARD_HOME: homeRoot,
   };
   if (env.TMPDIR) out.TMPDIR = env.TMPDIR;
+  // macOS harness CLIs look up their own login in the Keychain by account name.
   for (const k of [
+    "USER", "LOGNAME", "BUZZ_RELAY_URL",
     "SWITCHBOARD_CLAUDE_BIN", "SWITCHBOARD_HERMES_BIN", "SWITCHBOARD_CODEX_BIN",
     "SWITCHBOARD_GROKBOT_BIN", "SWITCHBOARD_BUZZ_BIN",
   ]) {
@@ -202,6 +371,7 @@ function rowToRecord(r: any): Delegation {
     startedAt: r.started_at ?? null,
     completedAt: r.completed_at ?? null,
     timeoutMs: Number(r.timeout_ms),
+    target: r.target ?? "",
   };
 }
 
@@ -216,6 +386,10 @@ export class DelegationStore {
     mkdirSync(p.state, { recursive: true });
     this.db = new DatabaseSync(p.delegationsDb);
     this.db.exec(SCHEMA);
+    const cols = this.db.prepare("PRAGMA table_info(delegations)").all() as { name: string }[];
+    if (!cols.some((c) => c.name === "target")) {
+      this.db.exec("ALTER TABLE delegations ADD COLUMN target TEXT NOT NULL DEFAULT ''");
+    }
   }
 
   close(): void {
@@ -251,7 +425,14 @@ export class DelegationStore {
     if (!Number.isFinite(timeoutMs) || timeoutMs < DELEGATE_LIMITS.minTimeoutMs || timeoutMs > DELEGATE_LIMITS.maxTimeoutMs) {
       throw new DelegateError(`timeout must be between ${DELEGATE_LIMITS.minTimeoutMs / 1000} and ${DELEGATE_LIMITS.maxTimeoutMs / 1000} seconds`);
     }
-    return { to, from, task, contextQuery, contextNotes, workdir, timeoutMs: Math.floor(timeoutMs), saveHandoff: !!input?.saveHandoff };
+    const target = String(input?.target ?? "").trim();
+    if (target) {
+      if (ADAPTERS[to as Harness].kind !== "chat") throw new DelegateError(`--target only applies to grokbot and buzz, not ${to}`);
+      if (target.length > DELEGATE_LIMITS.target || /[\0\n\r]/.test(target) || target.startsWith("-")) {
+        throw new DelegateError("--target must be a bot or channel name (no newlines, not starting with -)");
+      }
+    }
+    return { to, from, task, contextQuery, contextNotes, workdir, target, timeoutMs: Math.floor(timeoutMs), saveHandoff: !!input?.saveHandoff };
   }
 
   create(input: DelegateSendInput): Delegation {
@@ -259,10 +440,10 @@ export class DelegationStore {
     const id = `dl_${randomBytes(6).toString("hex")}`;
     this.db
       .prepare(
-        `INSERT INTO delegations(id,from_harness,to_harness,task,context_notes_json,workdir,status,result,error,exit_code,created_at,started_at,completed_at,timeout_ms)
-         VALUES (?,?,?,?,?,?,'queued','','',NULL,?,NULL,NULL,?)`,
+        `INSERT INTO delegations(id,from_harness,to_harness,task,context_notes_json,workdir,status,result,error,exit_code,created_at,started_at,completed_at,timeout_ms,target)
+         VALUES (?,?,?,?,?,?,'queued','','',NULL,?,NULL,NULL,?,?)`,
       )
-      .run(id, v.from, v.to, v.task, "[]", v.workdir, this.now().toISOString(), v.timeoutMs);
+      .run(id, v.from, v.to, v.task, "[]", v.workdir, this.now().toISOString(), v.timeoutMs, v.target);
     return this.get(id);
   }
 
@@ -440,6 +621,102 @@ function runChild(cmd: HarnessCommand, opts: { cwd: string; env: Record<string, 
   });
 }
 
+interface RunOpts {
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  root: string;
+  timeoutMs: number;
+}
+
+/** Raw (unscrubbed) outcome of one delegation run. */
+interface Outcome {
+  status: DelegateStatus;
+  result: string;
+  error: string;
+  exitCode: number | null;
+}
+
+function spawnFailure(name: string, bin: string, res: SpawnResult, hint: string): string {
+  return `could not run ${name} (${bin}): ${res.spawnError}. ${hint}`;
+}
+
+async function runExec(adapter: ExecAdapter, bin: string, prompt: string, o: RunOpts): Promise<Outcome> {
+  const argv = adapter.argv(bin, prompt);
+  const res = await runChild({ bin: argv[0], args: argv.slice(1) }, { cwd: o.cwd, env: childEnv(o.env, o.root), timeoutMs: o.timeoutMs });
+  if (res.timedOut) return { status: "timed_out", result: res.out, error: `timed out after ${Math.round(o.timeoutMs / 1000)}s`, exitCode: res.code };
+  if (res.spawnError) return { status: "failed", result: "", error: spawnFailure(adapter.name, bin, res, adapter.installHint), exitCode: null };
+  if (res.code === 0) return { status: "completed", result: res.out, error: "", exitCode: 0 };
+  return { status: "failed", result: res.out, error: res.err.trim() || `exited with code ${res.code}`, exitCode: res.code };
+}
+
+function envMs(env: NodeJS.ProcessEnv, key: string, fallback: number): number {
+  const n = Number(env[key]);
+  return Number.isFinite(n) && n >= 10 && n <= 600_000 ? n : fallback;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Send the prompt as a chat message, then re-read the conversation until the agent has replied
+ * and its replies have stopped changing for `settleMs`, or the timeout passes.
+ */
+async function runChat(adapter: ChatAdapter, bin: string, target: string, prompt: string, o: RunOpts): Promise<Outcome> {
+  const deadline = Date.now() + o.timeoutMs;
+  const pollMs = envMs(o.env, "SWITCHBOARD_DELEGATE_POLL_MS", DELEGATE_LIMITS.pollMs);
+  const settleMs = envMs(o.env, "SWITCHBOARD_DELEGATE_SETTLE_MS", DELEGATE_LIMITS.settleMs);
+  const env = childEnv(o.env, o.root, adapter.env);
+  const call = (argv: string[]) =>
+    runChild({ bin: argv[0], args: argv.slice(1) }, { cwd: o.cwd, env, timeoutMs: Math.max(1_000, Math.min(60_000, deadline - Date.now())) });
+  const failed = (res: SpawnResult, step: string): Outcome => {
+    if (res.spawnError) return { status: "failed", result: "", error: spawnFailure(adapter.name, bin, res, adapter.installHint), exitCode: null };
+    if (res.timedOut) return { status: "timed_out", result: "", error: `${step} timed out`, exitCode: null };
+    return { status: "failed", result: "", error: `${step} failed: ${(res.err.trim() || res.out.trim() || `exit ${res.code}`).slice(0, 1_000)}`, exitCode: res.code };
+  };
+
+  let cursor: string | null = null;
+  if (adapter.preRead) {
+    const r = await call(adapter.readArgv(bin, target, { cursor: null, sent: null }));
+    if (r.code !== 0) return failed(r, `reading the ${adapter.name} thread`);
+    cursor = adapter.parseRead(r.out, { sent: null, prompt, sentAtMs: Date.now() }).cursor;
+  }
+
+  const sentAtMs = Date.now();
+  const s = await call(adapter.sendArgv(bin, target, prompt, o.env));
+  if (s.code !== 0) return failed(s, `sending to ${adapter.name}`);
+  const sent = adapter.parseSend(s.out);
+  if (!adapter.delta && !sent.ref) {
+    return { status: "failed", result: "", error: `${adapter.name} did not report the sent message id, so its reply cannot be found`, exitCode: s.code };
+  }
+
+  let replies: string[] = [];
+  let lastChange = Date.now();
+  let readErrors = 0;
+  while (Date.now() < deadline) {
+    await sleep(Math.min(pollMs, Math.max(0, deadline - Date.now())));
+    const r = await call(adapter.readArgv(bin, target, { cursor, sent }));
+    if (r.code !== 0) {
+      if (++readErrors >= 3) return { ...failed(r, `reading the ${adapter.name} thread`), result: replies.join("\n\n") };
+      continue;
+    }
+    readErrors = 0;
+    const read = adapter.parseRead(r.out, { sent, prompt, sentAtMs });
+    if (read.cursor) cursor = read.cursor;
+    const next = adapter.delta ? [...replies, ...read.replies] : read.replies;
+    if (next.join("\n\n") !== replies.join("\n\n")) {
+      replies = next;
+      lastChange = Date.now();
+    } else if (replies.length && Date.now() - lastChange >= settleMs) {
+      return { status: "completed", result: replies.join("\n\n"), error: "", exitCode: 0 };
+    }
+  }
+  return {
+    status: "timed_out",
+    result: replies.join("\n\n"),
+    error: `timed out after ${Math.round(o.timeoutMs / 1000)}s${replies.length ? " (partial reply kept)" : " with no reply"}`,
+    exitCode: null,
+  };
+}
+
 /**
  * Package context, refuse/scrub secrets, run the target harness CLI, and persist the
  * terminal record. Throws PolicyError (refusal) *before* creating any record.
@@ -449,9 +726,15 @@ export async function runDelegation(
   deps: DelegateDeps,
   input: DelegateSendInput,
 ): Promise<{ record: Delegation; handoff: { path: string } | null }> {
+  const env = deps.env ?? process.env;
   const v = store.validate(input);
   if (!isHarness(v.to)) throw new DelegateError(`unknown harness: ${v.to}`);
   const adapter = ADAPTERS[v.to];
+  if (adapter.kind === "chat") {
+    v.target = v.target || String(env[adapter.targetEnv] ?? "").trim();
+    if (!v.target) throw new DelegateError(`${v.to} needs a target: ${adapter.targetHint}`);
+    if (v.to === "buzz" && !buzzTarget(v.target, env).channel) throw new DelegateError(`buzz needs a channel: ${adapter.targetHint}`);
+  }
 
   const { block, paths } = await packContext(deps.memory, v);
   const prompt = buildPrompt(block, v.task);
@@ -469,35 +752,23 @@ export async function runDelegation(
   if (paths.length) store.setContextNotes(record.id, paths);
   record = store.markRunning(record.id);
 
-  const env = deps.env ?? process.env;
   const bin = adapter.bin(env);
-  const argv = adapter.argv(bin, safePrompt);
   const cwd = v.workdir || deps.root;
-  const res = await runChild({ bin: argv[0], args: argv.slice(1) }, { cwd, env: childEnv(env, deps.root), timeoutMs: v.timeoutMs });
+  const outcome =
+    adapter.kind === "exec"
+      ? await runExec(adapter, bin, safePrompt, { cwd, env, root: deps.root, timeoutMs: v.timeoutMs })
+      : await runChat(adapter, bin, v.target, safePrompt, { cwd, env, root: deps.root, timeoutMs: v.timeoutMs });
 
-  const so = scrubber.scrub(text(res.out, DELEGATE_LIMITS.result));
-  const se = scrubber.scrub(text(res.err, DELEGATE_LIMITS.result));
+  const so = scrubber.scrub(text(outcome.result, DELEGATE_LIMITS.result));
+  const se = scrubber.scrub(text(outcome.error, DELEGATE_LIMITS.result));
   const redactions = so.redactions + se.redactions;
-
-  let status: DelegateStatus;
-  let error = "";
-  if (res.timedOut) {
-    status = "timed_out";
-    error = `timed out after ${Math.round(v.timeoutMs / 1000)}s`;
-  } else if (res.spawnError) {
-    status = "failed";
-    error = `could not run ${v.to} (${bin}): ${res.spawnError}. ${adapter.installHint}`;
-  } else if (res.code === 0) {
-    status = "completed";
-  } else {
-    status = "failed";
-    error = se.text.trim() || `exited with code ${res.code}`;
-  }
+  const status = outcome.status;
+  const res = { code: outcome.exitCode };
 
   record = store.finish(record.id, {
     status,
     result: so.text,
-    error: text(error, 2_000),
+    error: text(se.text.trim(), 2_000),
     exitCode: res.code,
   });
 
@@ -567,7 +838,7 @@ function idArg(args: string[], sub: string): string {
 
 function recordLine(d: Delegation): string {
   const when = d.completedAt ?? d.startedAt ?? d.createdAt;
-  return `${d.id}  ${d.status}  ${d.fromHarness} -> ${d.toHarness}\n    ${text(d.task, 120)}\n    ${when}`;
+  return `${d.id}  ${d.status}  ${d.fromHarness} -> ${d.toHarness}${d.target ? ` (${d.target})` : ""}\n    ${text(d.task, 120)}\n    ${when}`;
 }
 
 /** `switchboard delegate <send|list|status|result|cancel> [...]`. */
@@ -590,6 +861,7 @@ export async function delegateCli(root: string, args: string[]): Promise<number>
           to: flag(args, "--to") ?? "",
           from: flag(args, "--from"),
           task: flag(args, "--task") ?? "",
+          target: flag(args, "--target"),
           contextQuery: flag(args, "--context-query"),
           workdir: flag(args, "--workdir"),
           timeoutMs,

@@ -188,6 +188,29 @@ function eventAuthor(o: Record<string, any>): string | null {
   return null;
 }
 
+/**
+ * Grok Bot transcript entries: `kind: "send-message"` is the bot speaking (text in
+ * `message.content`, or a `message.widget` question); `kind: "message"` is the user. Older gbot
+ * builds flattened entries to `{ kind, role, text }`.
+ */
+function isGrokBotReply(e: any): boolean {
+  if (!e || typeof e !== "object") return false;
+  if (e.kind === "send-message") return true;
+  if (typeof e.role === "string") return !/^(user|human|system)$/i.test(e.role) && !/tool|reason|think/i.test(String(e.kind ?? ""));
+  return false;
+}
+
+function grokBotEntryText(e: any): string {
+  if (typeof e.text === "string") return e.text;
+  const m = e.message;
+  if (m?.type === "text" && typeof m.content === "string") return m.content;
+  if (m?.widget && typeof m.widget.prompt === "string") {
+    const opts = Array.isArray(m.widget.options) ? m.widget.options.map((o: any) => `- ${o?.label ?? o?.value ?? ""}`) : [];
+    return [m.widget.prompt, ...opts].join("\n");
+  }
+  return typeof m?.content === "string" ? m.content : "";
+}
+
 /** Split a buzz target `<channel>[@<agent>]`; the agent falls back to SWITCHBOARD_BUZZ_AGENT. */
 export function buzzTarget(target: string, env: NodeJS.ProcessEnv): { channel: string; agent: string } {
   const at = target.indexOf("@");
@@ -239,14 +262,14 @@ export const ADAPTERS: Record<Harness, HarnessAdapter> = {
       const j = parseJson(stdout);
       const entries: any[] = Array.isArray(j?.transcript?.entries) ? j.transcript.entries : [];
       const replies = entries
-        .filter((e) => typeof e?.text === "string" && e.text.trim())
-        .filter((e) => (e.role ? !/^(user|human|system)$/i.test(e.role) : e.kind === "message"))
-        .filter((e) => !/tool|reason|think/i.test(String(e.kind ?? "")))
-        // a gapReset snapshot can include turns from before this delegation
+        .filter((e) => isGrokBotReply(e))
+        // a full snapshot can include turns from before this delegation
         .filter((e) => typeof e.timestampMs !== "number" || e.timestampMs >= sentAtMs - 2_000)
-        .filter((e) => e.text.trim() !== prompt.trim())
-        .map((e) => String(e.text));
-      return { cursor: typeof j?.cursor === "string" ? j.cursor : null, replies };
+        .map(grokBotEntryText)
+        .filter((t) => t.trim() && t.trim() !== prompt.trim());
+      const last = entries.length ? entries[entries.length - 1]?.id : null;
+      const cursor = typeof j?.cursor === "string" ? j.cursor : typeof last === "string" && last ? last : null;
+      return { cursor, replies };
     },
   },
   // Buzz is a Nostr relay chat; its agents (buzz-acp) answer @mentions in a channel thread.

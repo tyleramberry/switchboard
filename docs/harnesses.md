@@ -28,6 +28,15 @@ switchboard delegate send --to buzz --target <channel-uuid>@Goose --task "..." #
 
 Defaults: `SWITCHBOARD_GROKBOT_BOT`, `SWITCHBOARD_BUZZ_CHANNEL`, `SWITCHBOARD_BUZZ_AGENT`.
 
+**gbot on Grok Bot 1.1+ (verified with app 1.7.0, 2026-12-05).** Stock `grok-bot-cli` 0.12.5
+fails every call with `404 The request could not be routed` (upstream issues #168/#171). The Air
+runs a local build from upstream `main` plus PRs #169 (send the gateway port token), #166 (send
+through the Cursor backend) and #170, at `~/src/grok-bot-cli-patched`, installed with
+`npm i -g ~/src/grok-bot-cli-patched`. `npm i -g grok-bot-cli` overwrites it. With it,
+`gbot bots list`, `gbot thread` and sends work; `gbot bots create` is still refused server-side
+("A Sand box session is not permitted"), so create the target bot in the app. The transcript
+format is `kind: "send-message"` (bot) / `kind: "message"` (you) with text in `message.content`.
+
 "Tested" means: the installer ran against an empty temp config dir, the harness's own CLI
 then reported the server connected with 7 tools (`hermes mcp test switchboard`,
 `claude mcp get switchboard`), and Hermes listed the Home skills. See

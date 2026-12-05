@@ -251,9 +251,9 @@ test("grokbot: reads a cursor, sends via gbot, polls the thread and returns the 
 case "$1" in
   send) touch '${sentFlag}'; echo '{"id":"b1","name":"Researcher","kind":"bot","delivery":"accepted","messageId":"m1","exitCode":0}' ;;
   thread)
-    if [ ! -f '${sentFlag}' ]; then echo '{"cursor":"c0","entryCount":0,"transcript":{"entries":[]}}';
-    elif echo "$*" | grep -q -- "--after c1"; then echo '{"cursor":"c1","entryCount":0,"transcript":{"entries":[]}}';
-    else echo '{"cursor":"c1","entryCount":3,"transcript":{"entries":[{"id":"e1","kind":"message","role":"user","text":"the task","truncated":false,"fullLength":8},{"id":"e2","kind":"tool_call","role":"assistant","text":"ls","truncated":false,"fullLength":2},{"id":"e3","kind":"message","role":"assistant","text":"PONG from Researcher","truncated":false,"fullLength":20}]}}'; fi ;;
+    if [ ! -f '${sentFlag}' ]; then echo '{"target":{"name":"Researcher"},"transcript":{"entries":[{"kind":"send-message","id":"tbs0","message":{"type":"text","content":"an old reply"},"seq":1}]}}';
+    elif echo "$*" | grep -q -- "--after tbs2"; then echo '{"target":{"name":"Researcher"},"transcript":{"entries":[]}}';
+    else echo '{"target":{"name":"Researcher"},"transcript":{"entries":[{"kind":"message","id":"tbu1","message":{"type":"text","content":"the task"},"seq":2},{"kind":"send-message","id":"tbs2","message":{"type":"text","content":"PONG from Researcher"},"seq":3}]}}'; fi ;;
 esac`,
   );
   const restore = chatEnv({ SWITCHBOARD_GROKBOT_BIN: gbot, SWITCHBOARD_GROKBOT_BOT: "Researcher" });
@@ -261,13 +261,13 @@ esac`,
   try {
     const { record } = await sb.delegateSend({ to: "grokbot", task: "say pong", timeoutMs: 10_000 });
     assert.equal(record.status, "completed", record.error);
-    assert.equal(record.result, "PONG from Researcher", "only the assistant message, not the user echo or tool call");
+    assert.equal(record.result, "PONG from Researcher", "only the bot's send-message, not the user's message or older replies");
     assert.equal(record.target, "Researcher");
     const calls = readFileSync(log, "utf8").trim().split("\n");
     assert.match(calls[0], /^thread --json Researcher$/, "cursor read first");
     assert.match(calls[1], /^send --json Researcher -- /);
     assert.match(calls[1], /say pong/);
-    assert.ok(calls.some((c) => c === "thread --json --after c0 Researcher"), "polls after the pre-send cursor");
+    assert.ok(calls.some((c) => c === "thread --json --after tbs0 Researcher"), "polls after the last pre-send entry");
   } finally {
     restore();
     sb.close();

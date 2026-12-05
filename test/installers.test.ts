@@ -30,7 +30,21 @@ test("upsertBlock inserts once and replaces in place", () => {
   assert.doesNotMatch(b, /one/);
 });
 
-for (const harness of ["hermes", "claude-code", "codex", "grokbot"]) {
+test("grokbot: manual path writes nothing and points at gbot delegation", async () => {
+  const s = sandbox();
+  const dir = join(s.base, "grokbot");
+  try {
+    const out = await setup("grokbot", s.root, dir);
+    assert.match(out, /\[manual\]/);
+    assert.match(out, /npm i -g grok-bot-cli/);
+    assert.match(out, /delegate send --to grokbot --target/);
+    assert.equal(existsSync(dir), false, "no config dir is created");
+  } finally {
+    s.cleanup();
+  }
+});
+
+for (const harness of ["hermes", "claude-code", "codex"]) {
   test(`${harness}: dry run writes nothing; apply is idempotent; backups kept`, async () => {
     const s = sandbox();
     const dir = join(s.base, harness);

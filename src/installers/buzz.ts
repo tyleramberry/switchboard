@@ -19,6 +19,10 @@ export function planBuzz(opts: SetupOptions): Plan {
       "  Goose: add a stdio extension running `switchboard mcp` (not automated).",
       "Then in a Buzz channel ask the agent to call skill_list to confirm the tools are passed through.",
       "UNTESTED: Buzz's docs do not say whether buzz-acp forwards the harness's own MCP servers.",
+      "Delegate to a Buzz agent (posts an @mention in a channel and reads the thread reply):",
+      "  buzz auth desktop pair          # with Buzz running; click Approve in Buzz",
+      "  buzz channels list              # copy the channel UUID",
+      `  SWITCHBOARD_HOME=${opts.root} switchboard delegate send --to buzz --target <channel-uuid>@<agent> --task "..."`,
     ],
   };
 }

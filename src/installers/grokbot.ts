@@ -1,52 +1,30 @@
 import { join } from "node:path";
-import { homedir } from "node:os";
-import { Plan, SetupOptions, readOrNull, serverCommand } from "./common.js";
+import { Plan, SetupOptions } from "./common.js";
 
 /**
- * Grokbot. UNTESTED: grokbot is not installed on the build machine.
- * Format from the GrokBot docs (docs/cli/mcp.md): config at ~/.grokbot/grokbot.json, saved MCP
- * servers under `mcp.servers.<name>` as `{command, args, env}`; the supported CLI equivalent is
- *   grokbot mcp set switchboard '{"command":"...","args":[...],"env":{...}}'
- * The docs do not describe a custom global-instructions path or a shared skills dir, so those
- * are a documented manual step (docs/harnesses.md).
+ * Grok Bot. MANUAL path. Grok Bot is a desktop app whose bots run on a per-account cloud
+ * computer, so there is no local config file to register a stdio MCP server in (the old
+ * `~/.grokbot/grokbot.json` target is not read by the app). Switchboard reaches Grok Bot the
+ * other way round: `switchboard delegate --to grokbot` messages a bot through `gbot`
+ * (npm grok-bot-cli), which reuses the signed-in desktop session.
  */
 export function planGrokbot(opts: SetupOptions): Plan {
-  const dir = opts.configDir ?? join(homedir(), ".grokbot");
-  const path = join(dir, "grokbot.json");
-  const before = readOrNull(path);
-  let cfg: any = {};
-  if (before) {
-    try {
-      cfg = JSON.parse(before);
-    } catch {
-      throw new Error(
-        `${path} is not plain JSON (it may be JSON5). Use the manual path instead:\n  ${manualCommand(opts.root)}`,
-      );
-    }
-  }
-  const { command, args } = serverCommand();
-  const want = { command, args, env: { SWITCHBOARD_HOME: opts.root } };
-  let after = before ?? "";
-  if (JSON.stringify(cfg?.mcp?.servers?.switchboard) !== JSON.stringify(want)) {
-    cfg.mcp = { ...(cfg.mcp ?? {}), servers: { ...(cfg.mcp?.servers ?? {}), switchboard: want } };
-    after = JSON.stringify(cfg, null, 2) + "\n";
-  }
+  const skills = join(opts.root, "skills");
   return {
     harness: "grokbot",
-    status: "UNTESTED",
-    files: [{ path, before, after }],
+    status: "manual",
+    files: [],
     links: [],
     notes: [
-      `config dir: ${dir}`,
-      "UNTESTED: grokbot is not installed on this machine",
-      "instructions + skills: manual (see docs/harnesses.md); paste the start-here rule into your bot's instructions",
-      `CLI alternative: ${manualCommand(opts.root)}`,
+      "Grok Bot bots run on a cloud computer; there is no local MCP config for Switchboard to write.",
+      "Delegate to a bot (Hermes as Chief of Staff -> Grok Bot):",
+      "  npm i -g grok-bot-cli          # the `gbot` CLI; open Grok Bot and sign in once",
+      "  gbot bots list                 # first run asks macOS for Keychain access: click Always Allow",
+      `  SWITCHBOARD_HOME=${opts.root} switchboard delegate send --to grokbot --target <bot name> --task "..."`,
+      "Share Home skills with every bot on the account:",
+      `  gbot skills add ${join(skills, "switchboard-handoff")}`,
+      "Let bots use Home memory on this Mac: Grok Bot Settings -> Computer -> Execution on this computer,",
+      `  then a bot can run: SWITCHBOARD_HOME=${opts.root} switchboard search "<query>"`,
     ],
   };
-}
-
-export function manualCommand(root: string): string {
-  const { command, args } = serverCommand();
-  const json = JSON.stringify({ command, args, env: { SWITCHBOARD_HOME: root } });
-  return `grokbot mcp set switchboard '${json}'`;
 }

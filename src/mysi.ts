@@ -42,7 +42,7 @@ export const MYSI_LIMITS = {
 } as const;
 
 /** Default model pool when a suite does not name one. */
-export const DEFAULT_MODELS = ["openai/gpt-5", "anthropic/claude-sonnet", "google/gemini-2.5-pro"];
+export const DEFAULT_MODELS = ["openai/gpt-6.1-sol", "anthropic/claude-sonnet-5.5", "google/gemini-4-argon"];
 
 export interface MysiTask {
   id: string;
@@ -159,9 +159,9 @@ function hash32(s: string): number {
 /** Deterministic mock cost per model (USD). Known ids get a fixed price; others are stable. */
 export function mockCostUsd(model: string): number {
   const known: Record<string, number> = {
-    "openai/gpt-5": 0.01,
-    "anthropic/claude-sonnet": 0.008,
-    "google/gemini-2.5-pro": 0.006,
+    "openai/gpt-6.1-sol": 0.01,
+    "anthropic/claude-sonnet-5.5": 0.008,
+    "google/gemini-4-argon": 0.006,
   };
   return known[model] ?? Number((0.005 + (hash32("cost|" + model) % 1000) / 100000).toFixed(6));
 }

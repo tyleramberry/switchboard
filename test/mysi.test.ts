@@ -12,7 +12,7 @@ import { tempHome, tempKeychain, writeTestManifest } from "./helpers.js";
 const VALUE = "sb-mysi-" + "dead".repeat(4);
 const OPENROUTER_KEY = "or-dummy-" + "cafe".repeat(4);
 
-const MODELS = ["openai/gpt-5", "anthropic/claude-sonnet", "google/gemini-2.5-pro"];
+const MODELS = ["openai/gpt-6.1-sol", "anthropic/claude-sonnet-5.5", "google/gemini-4-argon"];
 
 let kc: ReturnType<typeof tempKeychain>;
 let home: ReturnType<typeof tempHome>;
@@ -129,22 +129,22 @@ test("worker: mock run -> blind show hides model ids -> rate -> rank -> memory n
   assert.equal(raw.length, 6);
   const labelOf = (taskId: string, model: string) => raw.find((o) => o.taskId === taskId && o.model === model)!.blindLabel;
   const [t1, t2] = suite.tasks;
-  // gpt-5 (cost 0.010) and claude-sonnet (cost 0.008) each win one task; gemini wins none.
-  assert.equal(mockCostUsd("openai/gpt-5") > mockCostUsd("anthropic/claude-sonnet"), true);
-  await sb.mysiRate(run.id, { taskId: t1.id, winnerBlindLabel: labelOf(t1.id, "openai/gpt-5"), notes: "good tone" });
-  const rating = await sb.mysiRate(run.id, { taskId: t2.id, winnerBlindLabel: labelOf(t2.id, "anthropic/claude-sonnet") });
+  // gpt-6.1-sol (cost 0.010) and claude-sonnet-5.5 (cost 0.008) each win one task; gemini wins none.
+  assert.equal(mockCostUsd("openai/gpt-6.1-sol") > mockCostUsd("anthropic/claude-sonnet-5.5"), true);
+  await sb.mysiRate(run.id, { taskId: t1.id, winnerBlindLabel: labelOf(t1.id, "openai/gpt-6.1-sol"), notes: "good tone" });
+  const rating = await sb.mysiRate(run.id, { taskId: t2.id, winnerBlindLabel: labelOf(t2.id, "anthropic/claude-sonnet-5.5") });
   assert.match(rating.id, /^mg_[0-9a-f]{12}$/);
 
   const ranked = await sb.mysiRank(run.id, { saveMemory: true });
   assert.equal(ranked.ratedTasks, 2);
-  assert.equal(ranked.winner, "anthropic/claude-sonnet");
+  assert.equal(ranked.winner, "anthropic/claude-sonnet-5.5");
   assert.equal(ranked.decidedBy, "cost");
   assert.deepEqual(
     ranked.ranked.map((s) => [s.model, s.wins]),
     [
-      ["anthropic/claude-sonnet", 1],
-      ["openai/gpt-5", 1],
-      ["google/gemini-2.5-pro", 0],
+      ["anthropic/claude-sonnet-5.5", 1],
+      ["openai/gpt-6.1-sol", 1],
+      ["google/gemini-4-argon", 0],
     ],
   );
   for (const s of ranked.ranked) assert.equal(s.winRate, s.wins / 2);

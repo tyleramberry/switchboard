@@ -186,8 +186,8 @@ description: Use when benchmarking models on your own tasks. Create a suite, run
 MySI is personal model benchmarking (MSB 341 Decision 009). Shell only, no MCP schema needed
 mid-task; the \`switchboard mysi\` CLI and \`mysi_*\` MCP tools both work.
 
-1. Create a suite from real tasks (2 or more models; defaults are gpt-5, claude-sonnet, gemini-2.5-pro):
-   \`switchboard mysi suite-create --name "Dec 009" --task "<prompt>" --task "<prompt 2>" --model openai/gpt-5 --model anthropic/claude-sonnet --json\`
+1. Create a suite from real tasks (2 or more models; defaults are gpt-6.1-sol, claude-sonnet-5.5, gemini-4-argon):
+   \`switchboard mysi suite-create --name "Dec 009" --task "<prompt>" --task "<prompt 2>" --model openai/gpt-6.1-sol --model anthropic/claude-sonnet-5.5 --json\`
    List what you already have with \`switchboard mysi suite-list --json\`.
 2. Run it. \`mock\` is offline and free (the default); \`openrouter\` / \`nous\` call real models with a manifest key:
    \`switchboard mysi run <suiteId> [--mode mock|openrouter|nous] --json\`

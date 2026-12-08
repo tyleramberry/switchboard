@@ -69,7 +69,7 @@ test("cursor setup: dry run writes nothing; mcp.json + hooks.json + skill links;
     assert.match(mcp.mcpServers.switchboard.args.join(" "), /cli\.js mcp$/);
     const hooks = JSON.parse(readFileSync(join(dir, "hooks.json"), "utf8"));
     assert.equal(hooks.version, 1);
-    assert.deepEqual(Object.keys(hooks.hooks).sort(), ["beforeSubmitPrompt", "postToolUse", "sessionEnd", "sessionStart", "stop"]);
+    assert.deepEqual(Object.keys(hooks.hooks).sort(), ["beforeSubmitPrompt", "sessionEnd", "sessionStart", "stop"]);
     for (const list of Object.values<any[]>(hooks.hooks)) {
       assert.equal(list.length, 1);
       assert.match(list[0].command, /SWITCHBOARD_HOME='.*' '.*node.*' '.*cli\.js' hook cursor$/);
@@ -219,7 +219,7 @@ const cursorBase = (event: string, sid: string) => ({
   workspace_roots: ["/Users/me/proj"], transcript_path: null,
 });
 
-test("hook cursor: sessionStart context + start-here rule; prompt memory held until the next tool result; stop captures", () => {
+test("hook cursor: sessionStart context + start-here rule; prompt memory at beforeSubmitPrompt; stop captures", () => {
   const s = sandbox();
   try {
     writeFileSync(
@@ -239,17 +239,17 @@ test("hook cursor: sessionStart context + start-here rule; prompt memory held un
     assert.match(start.additional_context, /## Switchboard \(start here\)/);
 
     const submit = hook(s, "cursor", { ...cursorBase("beforeSubmitPrompt", sid), prompt: "When does Sundae Planner launch?", attachments: [] });
-    assert.deepEqual(submit, { continue: true });
-    const tool = hook(s, "cursor", { ...cursorBase("postToolUse", sid), tool_name: "Read", tool_input: {}, tool_output: "" });
-    assert.match(tool.additional_context, /launches January 15/);
-    assert.equal(hook(s, "cursor", { ...cursorBase("postToolUse", sid), tool_name: "Read" }), null, "handed over once");
+    assert.deepEqual(Object.keys(submit), ["continue", "additional_context"]);
+    assert.equal(submit.continue, true);
+    assert.match(submit.additional_context, /launches January 15/);
     assert.deepEqual(hook(s, "cursor", { ...cursorBase("beforeSubmitPrompt", sid), prompt: "Write a haiku about pancakes" }), { continue: true });
-    assert.equal(hook(s, "cursor", { ...cursorBase("postToolUse", sid), tool_name: "Read" }), null);
+    assert.equal(hook(s, "cursor", { ...cursorBase("postToolUse", sid), tool_name: "Read" }), null, "other events are ignored");
 
-    cursorTranscript(s.sources.cursorDir!, "Users-me-proj", sid, [user(T3_WRAP("When does Sundae Planner launch?")), assistant("January 15.")]);
-    assert.equal(hook(s, "cursor", { ...cursorBase("stop", sid), status: "completed", loop_count: 0 }, s.sources.cursorDir), null);
+    const file = cursorTranscript(s.sources.cursorDir!, "Users-me-proj", sid, [user(T3_WRAP("When does Sundae Planner launch?")), assistant("January 15.")]);
+    const stop = { ...cursorBase("stop", "6f0c1d2e-not-the-file-name"), transcript_path: file, status: "completed", loop_count: 0 };
+    assert.equal(hook(s, "cursor", stop, s.sources.cursorDir), null);
     const d = listDigests(s.root).find((x) => x.sessionId === sid);
-    assert.ok(d, "stop captured this session");
+    assert.ok(d, "stop captured this session, found by its transcript file");
     assert.equal(d!.harness, "cursor");
     assert.equal(d!.cwd, "");
   } finally {
@@ -265,6 +265,13 @@ test("hook claude-code inside Cursor: acts as cursor in Claude's format until Cu
     assert.equal(compat.hookSpecificOutput.hookEventName, "SessionStart");
     assert.match(compat.hookSpecificOutput.additionalContext, /Switchboard \(start here\)/);
     assert.equal(hook(s, "claude-code", { ...cursorBase("beforeSubmitPrompt", sid), prompt: "hello there friend" }), null);
+    writeFileSync(
+      join(s.root, "memory", "2026-12-01-sundae.md"),
+      "---\ntitle: Sundae Planner launch\ntype: note\ndate: 2026-12-01\n---\n\nSundae Planner launches January 15.\n",
+    );
+    const prompt = hook(s, "claude-code", { ...cursorBase("beforeSubmitPrompt", sid), prompt: "When does Sundae Planner launch?" });
+    assert.equal(prompt.hookSpecificOutput.hookEventName, "UserPromptSubmit");
+    assert.match(prompt.hookSpecificOutput.additionalContext, /launches January 15/);
 
     const cfg = join(s.base, "cursor-cfg");
     await setup(s.root, cfg);

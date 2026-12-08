@@ -61,9 +61,10 @@ How the Cursor hooks work (`src/cursor.ts`):
 
 - `sessionStart` → `{ "additional_context": ... }`: recent handoffs and sessions, notes about the
   workspace's project, and the start-here rule.
-- `beforeSubmitPrompt` can only allow or block, so it returns `{ "continue": true }` and holds
-  the memory that matches the prompt; the next `postToolUse` returns it as `additional_context`
-  (after that tool's result). A turn with no tool call gets no per-prompt memory.
+- `beforeSubmitPrompt` → `{ "continue": true, "additional_context": ... }` with the memory that
+  matches the prompt (just `{ "continue": true }` when nothing matches). Cursor's docs only list
+  allow/block here, but Cursor 3.25 (`Ik=lm?.additional_context`, joined to the prompt) and the
+  Cursor SDK 1.5 in T3 Code both pass `additional_context` through. Older builds ignore it.
 - `stop` (end of each turn) and `sessionEnd` capture that conversation into `memory/sessions/`.
   The autopilot also captures every conversation from
   `~/.cursor/projects/*/agent-transcripts/<id>/<id>.jsonl`. Subagent transcripts
@@ -72,16 +73,21 @@ How the Cursor hooks work (`src/cursor.ts`):
   payloads (they carry `cursor_version`). Until `setup cursor` runs, it acts as `cursor` and
   answers in Claude's nested format. After setup, it does nothing inside Cursor so context is
   not injected twice.
-- With no hooks at all, the MCP server's `instructions` (the same start context) still reach the
-  model: Cursor reads them from the server's initialize reply and shows them on the tool
-  namespace as `namespaceUseInstructions`.
+- With no hooks at all, the MCP server's `instructions` (the same start context) still go to the
+  agent: the Cursor SDK reads them from the initialize reply and sends them with the tool list.
 
-Evidence (2026-12-07): `~/agent-home/.switchboard/context-seen.json` has `claude-code:agent-<id>`
-entries whose ids match T3-Cursor transcript folders, and those sessions received the
-"Switchboard auto-context" block. The Cursor SDK in `T3 Code (Beta).app` builds every hook
-payload with `session_id`, `cursor_version`, `workspace_roots` and `transcript_path`.
+Evidence (2026-12-07): a T3 Code session on the Cursor provider received the "Switchboard
+auto-context" block from the `hook claude-code` SessionStart entry in `~/.claude/settings.json`,
+and `~/agent-home/.switchboard/context-seen.json` has `claude-code:agent-<id>` entries whose ids
+match T3-Cursor transcript folders. The Cursor SDK in `T3 Code (Beta).app` builds every hook
+payload with `hook_event_name` (Cursor's name), `session_id`, `cursor_version`, `workspace_roots`
+and `transcript_path`, reads `~/.cursor/hooks.json` plus Claude's user hooks (dropping a Claude
+hook only when its command is identical), and accepts Claude's nested `hookSpecificOutput` for
+sessionStart, beforeSubmitPrompt and the tool events. In the Cursor editor, sessionStart's
+`additional_context` is stored on the conversation (`hooksAdditionalContext`).
 
-Not verified: a native `~/.cursor/hooks.json` run, and the `postToolUse` handover in a live session.
+Not verified: a native `~/.cursor/hooks.json` run in a live session (setup was not applied to the
+real `~/.cursor`), and where Cursor's backend places MCP `instructions` in the prompt.
 
 ## Why Hermes gets SOUL.md and not AGENTS.md
 

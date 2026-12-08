@@ -44,6 +44,7 @@ export interface HookInput {
   cursor_version?: string;
   conversation_id?: string;
   workspace_roots?: string[];
+  transcript_path?: string | null;
 }
 
 const HEADER =

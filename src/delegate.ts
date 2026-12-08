@@ -200,7 +200,7 @@ export const ADAPTERS: Record<Harness, HarnessAdapter> = {
     kind: "exec",
     name: "hermes",
     bin: (e) => e.SWITCHBOARD_HERMES_BIN || "hermes",
-    argv: (bin, prompt) => [bin, "chat", "-q", prompt],
+    argv: (bin, prompt) => [bin, "chat", "-Q", "-q", prompt],
     installHint: "install Hermes Agent and put `hermes` on PATH",
   },
   codex: {

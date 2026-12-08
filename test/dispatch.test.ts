@@ -440,6 +440,10 @@ test("CLI: import --dispatch returns at once; the detached runner itself complet
   assert.equal(showJson.json.dispatch[0].outcome, "completed");
 
   assert.equal(cli(root, ["dispatch", "--limit", "0"], env).code, 2);
+  assert.equal(cli(root, ["dispatch", "--bogus"], env).code, 2);
+  const typo = cli(root, ["import", "--dry-run"], env, "- should not be imported\n");
+  assert.equal(typo.code, 2, "an unknown flag imports nothing instead of being ignored");
+  assert.match(typo.stderr, /unknown argument --dry-run/);
   const dry = cli(root, ["dispatch", "--dry-run"], env);
   assert.match(dry.stdout, /no open agent tasks to dispatch in Today/);
 });

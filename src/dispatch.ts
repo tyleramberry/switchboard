@@ -1079,6 +1079,7 @@ export async function dispatchCli(root: string, sub: string, args: string[], jso
       const section = flag(args, "--section");
       const project = flag(args, "--project");
       const andDispatch = bool(args, "--dispatch");
+      if (args.length) throw new TodoUsageError(`todo import: unknown argument ${args[0]}`);
       if (!file && process.stdin.isTTY) throw new TodoUsageError("pipe a list on stdin or pass --file");
       const text = readFileSync(file ?? 0, "utf8");
       const d = new Dispatcher({ root });
@@ -1102,6 +1103,7 @@ export async function dispatchCli(root: string, sub: string, args: string[], jso
       const limit = intFlag(args, "--limit", 1, TODO_LIMITS.maxList);
       const timeout = intFlag(args, "--timeout", 1, 3600);
       const max = intFlag(args, "--max", 1, 10);
+      if (args.length) throw new TodoUsageError(`todo dispatch: unknown argument ${args[0]}`);
       const d = new Dispatcher({ root, maxPerHarness: max });
       try {
         const r = await d.dispatch({

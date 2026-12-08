@@ -9,6 +9,7 @@ import { captureSessions, defaultSources } from "./capture.js";
 import { healSkillLinks, linkedSkillDirs } from "./context.js";
 import { isGitRepo, syncRun, syncStatus } from "./sync.js";
 import { unifiedDiff, readOrNull } from "./installers/common.js";
+import { reconcileQuietly, ReconcileReport } from "./dispatch.js";
 
 /**
  * Autopilot: the background pass that keeps Home current without anyone asking.
@@ -28,6 +29,8 @@ export interface AutopilotResult {
   sync: { ran: boolean; ok: boolean; pushed: boolean; detail?: string };
   /** MySI Inbox cards turned into ratings, and runs ranked into memory/ this pass. */
   mysi: { recorded: number; ranked: string[]; error?: string };
+  /** Background to-do dispatches reported back this pass (null when none were open). */
+  dispatch?: ReconcileReport | null;
 }
 
 export async function autopilotRun(root: string, opts: { sync?: boolean; env?: NodeJS.ProcessEnv } = {}): Promise<AutopilotResult> {
@@ -53,6 +56,7 @@ export async function autopilotRun(root: string, opts: { sync?: boolean; env?: N
   } finally {
     sb.close();
   }
+  res.dispatch = await reconcileQuietly(root);
   if (opts.sync !== false && isGitRepo(root) && syncStatus(root).remoteUrl) {
     const r = await syncRun(root, { message: "switchboard autopilot: sync Home" });
     res.sync = { ran: true, ok: r.ok, pushed: r.pushed, ...(r.detail ? { detail: r.detail } : {}) };
@@ -66,7 +70,9 @@ function logLine(root: string, r: AutopilotResult): void {
   const skills = Object.entries(r.skills).map(([h, s]) => `${h}:${s.join(",")}`).join(" ");
   const sync = r.sync.ran ? `sync ${r.sync.ok ? "ok" : `FAILED (${r.sync.detail ?? "see switchboard sync status"})`}${r.sync.pushed ? " pushed" : ""}` : "sync off";
   const mysi = r.mysi.error ? `, mysi FAILED (${r.mysi.error})` : r.mysi.recorded || r.mysi.ranked.length ? `, mysi ${r.mysi.recorded} rated${r.mysi.ranked.length ? ` ranked ${r.mysi.ranked.join(",")}` : ""}` : "";
-  appendFileSync(p, `${new Date().toISOString()} captured ${r.captured.length}, removed ${r.removed.length}${skills ? `, skills ${skills}` : ""}${mysi}, ${sync}\n`);
+  const d = r.dispatch;
+  const dispatch = d ? `, dispatch finished ${d.finished} lost ${d.lost} decisions ${d.decisions} started ${d.started}` : "";
+  appendFileSync(p, `${new Date().toISOString()} captured ${r.captured.length}, removed ${r.removed.length}${skills ? `, skills ${skills}` : ""}${mysi}${dispatch}, ${sync}\n`);
 }
 
 // ---------------------------------------------------------------- launchd

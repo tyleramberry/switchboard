@@ -687,12 +687,16 @@
   function viewTodos() {
     headerWithCommit("Tasks",
       '<div class="seg" id="td-seg"><button data-v="all">All</button><button data-v="personal">Personal</button><button data-v="agent">Agent teammates</button></div>' +
+      '<button class="btn" id="td-import">Import list</button>' +
+      '<button class="btn" id="td-dispatch">Dispatch</button>' +
       '<button class="btn primary" id="td-new">' + icon("plus") + "<span>New task</span></button>");
     $$("#td-seg button").forEach(function (b) {
       b.classList.toggle("on", b.getAttribute("data-v") === td.owner);
       b.onclick = function () { td.owner = b.getAttribute("data-v"); td.selected = ""; render(); };
     });
     $("#td-new").onclick = function () { openTodoForm(null); };
+    $("#td-import").onclick = tdImport;
+    $("#td-dispatch").onclick = tdDispatch;
     view.innerHTML =
       '<div class="td">' +
       '<div class="td-bar card"><div class="td-add">' +
@@ -784,6 +788,7 @@
         '<button class="btn sm" id="td-d-edit">' + icon("edit") + '<span>Edit</span></button><button class="btn sm danger" id="td-d-del">' + icon("trash") + "<span>Delete</span></button></div></div>" +
         (t.description ? '<div class="card-body md">' + md(t.description) + "</div>" : "") +
         '<div class="card-body" style="border-top:1px solid var(--border)">' + controls + "</div></div>" +
+        tdDispatchCard(r.dispatch) +
         '<div class="card"><div class="card-head"><h3>Comments</h3><span class="sub">' + comments.length + "</span></div>" +
         (comments.length ? '<ul class="list">' + comments.map(function (c) {
           return '<li><div class="grow"><div class="row" style="gap:8px"><span class="td-assignee">' + esc(c.author) + '</span><span class="faint small">' + esc(ago(c.createdAt)) + "</span></div><div class=\"md\" style=\"margin-top:4px\">" + md(c.body) + "</div></div></li>";
@@ -824,6 +829,60 @@
         api("DELETE", "/api/todos/" + encodeURIComponent(id)).then(function () { closeModal(); toast("Deleted"); td.selected = ""; refreshGit(); loadTodos(); }).catch(fail);
       };
     });
+  }
+  // Morning dispatch: paste a list, then let Switchboard pick a harness per agent task.
+  function tdImport() {
+    var form = '<div class="stack">' +
+      '<label class="field">One task per line <span class="field-hint">@codex @claude @hermes @grokbot pin a harness, @me keeps it yours, !p1 sets priority</span>' +
+      '<textarea class="code" id="tdi-text" rows="10" placeholder="- Fix the failing sync test @codex !p1&#10;- Summarize this week\'s inbox&#10;- Call the bank @me"></textarea></label>' +
+      '<label class="field">Section<input type="text" id="tdi-section" value="Today"></label>' +
+      '<div id="tdi-err"></div></div>';
+    openModal("Import a to-do list", form + '<div class="modal-foot"><button class="btn" id="tdi-c">Cancel</button><button class="btn primary" id="tdi-go">Import</button></div>', function (root) {
+      $("#tdi-c", root).onclick = closeModal;
+      $("#tdi-go", root).onclick = function () {
+        api("POST", "/api/todos/import", { text: $("#tdi-text", root).value, section: $("#tdi-section", root).value.trim() || "Today" })
+          .then(function (r) { closeModal(); toast("Imported " + r.created.length + " task" + (r.created.length === 1 ? "" : "s")); refreshGit(); loadTodos(); })
+          .catch(function (e) { $("#tdi-err", root).innerHTML = '<div class="errbox">' + esc(e.message) + "</div>"; });
+      };
+    });
+  }
+  function tdDispatchRows(items) {
+    if (!items.length) return '<div class="empty">No open agent tasks to dispatch in Today.</div>';
+    return '<ul class="list">' + items.map(function (i) {
+      var head = i.harness ? (i.action === "queue" ? "queued for " : "") + i.harness : "skipped";
+      return '<li><div class="grow"><div class="row" style="gap:8px"><span class="td-assignee' + (i.harness ? " agent" : "") + '">' + esc(head) + "</span>" + esc(i.title) + "</div>" +
+        '<div class="faint small" style="margin-top:4px">' + esc(i.reason) + "</div></div></li>";
+    }).join("") + "</ul>";
+  }
+  function tdDispatch() {
+    api("POST", "/api/todos/dispatch", { dryRun: true }).then(function (plan) {
+      var n = plan.started + plan.queued;
+      openModal("Dispatch Today's agent tasks", tdDispatchRows(plan.items) +
+        '<p class="faint small">Each task runs in the background; results land as comments and the task is completed, or blocked with an Inbox card.</p>' +
+        '<div class="modal-foot"><button class="btn" id="tdx-c">Cancel</button>' + (n ? '<button class="btn primary" id="tdx-go">Dispatch ' + n + "</button>" : "") + "</div>", function (root) {
+        $("#tdx-c", root).onclick = closeModal;
+        var go = $("#tdx-go", root);
+        if (go) go.onclick = function () {
+          go.disabled = true;
+          api("POST", "/api/todos/dispatch", { dryRun: false })
+            .then(function (r) { closeModal(); toast("Started " + r.started + (r.queued ? ", queued " + r.queued : "")); refreshGit(); loadTodos(); }).catch(fail);
+        };
+      });
+    }).catch(fail);
+  }
+  function tdDispatchCard(rows) {
+    if (!rows || !rows.length) return "";
+    var label = { completed: "done", failed: "failed", timed_out: "timed out", usage_limit: "usage limit", needs_tyler: "needs you", runner_lost: "runner exited", refused: "refused" };
+    var last = rows[rows.length - 1];
+    return '<div class="card"><div class="card-head"><h3>Dispatch</h3><span class="sub">' + rows.length + " attempt" + (rows.length === 1 ? "" : "s") + "</span></div>" +
+      '<ul class="list">' + rows.map(function (r) {
+        var state = r.status === "done" || r.status === "failed" ? (label[r.outcome] || r.outcome) : r.status;
+        var kind = r.status === "done" ? "ok" : r.status === "failed" ? "err" : "warn";
+        return '<li><div class="grow"><div class="row" style="gap:8px"><span class="td-assignee agent">' + esc(r.harness) + "</span>" + pill(state, kind) +
+          (r.delegationId ? '<span class="mono faint small">' + esc(r.delegationId) + "</span>" : "") + (r.cardId ? '<span class="mono faint small">' + esc(r.cardId) + "</span>" : "") + "</div>" +
+          '<div class="faint small" style="margin-top:4px">' + esc(r.reason) + (r.error ? " · " + esc(r.error) : "") + "</div></div></li>";
+      }).join("") + "</ul>" +
+      (last.summary ? '<div class="card-body md" style="border-top:1px solid var(--border)">' + md(last.summary) + "</div>" : "") + "</div>";
   }
   function tdQuickAdd() {
     var title = $("#td-quick") ? $("#td-quick").value.trim() : "";

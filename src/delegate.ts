@@ -207,7 +207,8 @@ export const ADAPTERS: Record<Harness, HarnessAdapter> = {
     kind: "exec",
     name: "codex",
     bin: (e) => e.SWITCHBOARD_CODEX_BIN || "codex",
-    argv: (bin, prompt) => [bin, "exec", prompt],
+    // Delegations default to Home or $HOME, which codex refuses to run in unless told to skip its git check.
+    argv: (bin, prompt) => [bin, "exec", "--skip-git-repo-check", prompt],
     installHint: "npm i -g @openai/codex",
   },
   // Grok Bot has no first-party CLI; bots run on a cloud computer behind the desktop app.
@@ -467,6 +468,8 @@ export interface DelegateDeps {
   leakReason(text: string): Promise<string | null>;
   auditPath?: string;
   env?: NodeJS.ProcessEnv;
+  /** Called once the record exists and is running, before the child is spawned. */
+  onStart?: (record: Delegation) => void;
 }
 
 function text(v: unknown, max: number): string {
@@ -697,6 +700,7 @@ export async function runDelegation(
   let record = store.create(v);
   if (paths.length) store.setContextNotes(record.id, paths);
   record = store.markRunning(record.id);
+  deps.onStart?.(record);
 
   const bin = adapter.bin(env);
   const cwd = v.workdir || deps.root;

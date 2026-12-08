@@ -257,6 +257,25 @@ todo\` CLI (shell, no MCP tools). Add \`--json\` for machine output.
 6. Create a follow-up for a teammate: \`switchboard todo add --title T --owner agent --assignee <agent> --priority p2 --json\`.
 7. Never put a secret value in a title, description or comment: tasks containing secrets or credential patterns are refused.
 
+## Morning dispatch (Tyler's list -> agents)
+
+1. Import a plain list, one task per line (bullets, numbers and \`[ ]\` are stripped):
+   \`printf '%s\\n' "- Fix the flaky sync test @codex !p1" "- Summarize this week's email" "- Call the bank @me" | switchboard todo import --section Today\`
+   \`@codex\`, \`@claude\`, \`@hermes\`, \`@grokbot\` pin a harness; \`@me\` keeps it personal; \`!p0\`..\`!p3\` sets priority.
+   Everything else becomes an agent task with assignee \`auto\`. Add \`--dispatch\` to hand it over in the same step.
+2. Preview who gets what: \`switchboard todo dispatch --dry-run\` (Today only; \`--section all\` for every section).
+   Rules, no model call: a pin wins; code work (repo, bug, fix, test, refactor, build, deploy, PR, script, ...)
+   goes to codex or claude-code, whichever is less busy; research, browsing, email, calendar, files, docs,
+   spreadsheets, summaries and long tasks go to hermes; anything else goes to claude-code. Missing CLIs are skipped.
+3. Run it: \`switchboard todo dispatch\`. Each task starts in the background (max 2 per harness by default,
+   \`--max N\` or SWITCHBOARD_DISPATCH_MAX; the rest queue), moves to in progress and gets a comment with the reason.
+4. Results come back on the task: a comment with the scrubbed reply and the task completed. A failure, timeout or
+   usage limit retries once on the next eligible harness, then blocks the task and opens an Inbox card
+   ("Retry on ...", "I'll do it", "Drop it"); the decision is applied on the next \`switchboard auto\` or \`todo list\`.
+5. Check: \`switchboard todo list --section Today\` shows \`[harness: outcome]\`; \`switchboard todo show <id>\` shows each attempt and the result.
+6. A task whose project names a git repo folder (\`~/<project>\`, \`~/code/<project>\`, ... or SWITCHBOARD_PROJECT_DIRS) runs there; otherwise in Home.
+7. If you were dispatched a task, finish it and reply with a one-line outcome first. Start with \`BLOCKED:\` if only Tyler can unblock it.
+
 Sections are free text; the UI convention is \`Today\`, \`This Week\`, \`Backlog\`. Priority is
 \`p0\`..\`p3\`. Open the Tasks tab in the Switchboard web UI (\`switchboard ui\`) for the visual board.
 `;

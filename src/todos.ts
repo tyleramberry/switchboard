@@ -507,6 +507,8 @@ const USAGE = `switchboard todo <command> [--json]
   complete <id> [--note "..."] [--by ME]
   comment <id> --author A --body B
   delete <id>
+  import [--file F] [--section Today] [--project P] [--dispatch]
+  dispatch [--dry-run] [--section S|all] [--limit N] [--timeout S] [--max N]
 `;
 
 function flag(args: string[], name: string): string | undefined {
@@ -543,10 +545,18 @@ export async function todoCli(root: string, argv: string[]): Promise<number> {
   const json = bool(args, "--json");
   const out = (data: unknown, human: string) => console.log(json ? JSON.stringify(data, null, 2) : human);
 
+  if (sub === "import" || sub === "dispatch" || sub === "_run-dispatch") {
+    const { dispatchCli } = await import("./dispatch.js");
+    return dispatchCli(root, sub, args, json);
+  }
   if (!sub || !["add", "list", "show", "update", "complete", "comment", "delete"].includes(sub)) {
     console.error(`switchboard todo: unknown command ${sub ?? ""}\n\n${USAGE}`);
     return 2;
   }
+
+  // Reading the list is also a report-back point for background dispatches.
+  const dispatch = sub === "list" || sub === "show" ? await import("./dispatch.js") : null;
+  if (dispatch) await dispatch.reconcileQuietly(root);
 
   // Lazy import keeps the module graph acyclic (server.ts does not import todos.ts).
   const { Switchboard } = await import("./server.js");
@@ -584,14 +594,19 @@ export async function todoCli(root: string, argv: string[]): Promise<number> {
           limit: limit === undefined ? undefined : Number(limit),
           offset: offset === undefined ? undefined : Number(offset),
         });
-        out(r, r.todos.length ? r.todos.map(todoLine).join("\n") : "no matching todos");
+        const d = dispatch!.dispatchesFor(root, r.todos.map((t) => t.id));
+        out({ ...r, dispatch: d }, r.todos.length ? r.todos.map((t) => todoLine(t) + dispatch!.dispatchTag(d[t.id])).join("\n") : "no matching todos");
         return 0;
       }
       case "show": {
         const id = takeId(args, sub);
         const todo = store.get(id);
         const comments = store.comments(id);
-        out({ todo, comments }, `${todoLine(todo)}\n${todo.description}${comments.length ? "\n\ncomments:\n" + comments.map((c) => `  ${c.author}: ${c.body}`).join("\n") : ""}`);
+        const d = dispatch!.dispatchesFor(root, [id])[id] ?? [];
+        out(
+          { todo, comments, dispatch: d },
+          `${todoLine(todo)}\n${todo.description}${comments.length ? "\n\ncomments:\n" + comments.map((c) => `  ${c.author}: ${c.body}`).join("\n") : ""}${dispatch!.dispatchDetail(d)}`,
+        );
         return 0;
       }
       case "update": {

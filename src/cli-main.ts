@@ -77,6 +77,10 @@ Usage:
       complete <id> [--note "..."]
       comment <id> --author A --body B
       delete <id>
+      import [--file F] [--section Today] [--project P] [--dispatch]
+             one task per line (stdin or file); @codex @claude @hermes @grokbot pin, @me personal, !p1 priority
+      dispatch [--dry-run] [--section S|all] [--limit N] [--timeout S] [--max N]
+             pick a harness per open agent task, run each in the background, report back on the task
 `;
 
 function flag(args: string[], name: string): string | undefined {

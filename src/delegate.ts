@@ -467,6 +467,8 @@ export interface DelegateDeps {
   leakReason(text: string): Promise<string | null>;
   auditPath?: string;
   env?: NodeJS.ProcessEnv;
+  /** Called once the record exists and is running, before the child is spawned. */
+  onStart?: (record: Delegation) => void;
 }
 
 function text(v: unknown, max: number): string {
@@ -695,6 +697,7 @@ export async function runDelegation(
   let record = store.create(v);
   if (paths.length) store.setContextNotes(record.id, paths);
   record = store.markRunning(record.id);
+  deps.onStart?.(record);
 
   const bin = adapter.bin(env);
   const cwd = v.workdir || deps.root;

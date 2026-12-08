@@ -294,7 +294,10 @@ export class Switchboard {
   }
 
   /** Delegate a task to another harness. Refuses a prompt that contains a stored secret. */
-  async delegateSend(input: DelegateSendInput): Promise<{ record: Delegation; handoff: { path: string } | null }> {
+  async delegateSend(
+    input: DelegateSendInput,
+    opts: { onStart?: (record: Delegation) => void } = {},
+  ): Promise<{ record: Delegation; handoff: { path: string } | null }> {
     return runDelegation(
       this.delegations,
       {
@@ -303,6 +306,7 @@ export class Switchboard {
         scrubber: () => this.scrubber(),
         leakReason: (t) => this.memoryLeakReason(t),
         auditPath: this.paths.audit,
+        onStart: opts.onStart,
       },
       input,
     );

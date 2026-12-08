@@ -29,6 +29,7 @@ import { PathError } from "../memory.js";
 import { homePaths } from "../home.js";
 import { InboxError, InboxView, ARTIFACT_MIME } from "../inbox.js";
 import { TodoStore, TodoError, TodoFilters } from "../todos.js";
+import { Dispatcher, dispatchesFor } from "../dispatch.js";
 import { SKILL_NAME } from "../skills.js";
 import { PolicyError } from "../secret-run.js";
 import { TOKEN_PATTERNS, REDACTED, Scrubber } from "../scrub.js";
@@ -308,7 +309,32 @@ export class UiApi {
   }
 
   todoGet(id: string) {
-    return { todo: this.todos.get(id), comments: this.todos.comments(id) };
+    return { todo: this.todos.get(id), comments: this.todos.comments(id), dispatch: dispatchesFor(this.opts.root, [id])[id] ?? [] };
+  }
+
+  async todoImport(b: any) {
+    const text = typeof b?.text === "string" ? b.text : "";
+    if (!text.trim()) throw new HttpError(400, "text is required (one task per line)");
+    if (text.length > 50_000) throw new HttpError(400, "text is too long (max 50000 chars)");
+    await this.guardText([text, String(b?.section ?? ""), String(b?.project ?? "")]);
+    const d = new Dispatcher({ root: this.opts.root, store: this.opts.store });
+    try {
+      const section = typeof b?.section === "string" && b.section.trim() ? b.section : undefined;
+      const project = typeof b?.project === "string" && b.project.trim() ? b.project : undefined;
+      return { created: await d.import(text, { section, project }) };
+    } finally {
+      d.close();
+    }
+  }
+
+  async todoDispatch(b: any) {
+    const d = new Dispatcher({ root: this.opts.root, store: this.opts.store });
+    try {
+      const section = b?.section === "all" ? null : typeof b?.section === "string" && b.section.trim() ? b.section : undefined;
+      return await d.dispatch({ dryRun: b?.dryRun === true, section });
+    } finally {
+      d.close();
+    }
   }
 
   async todoCreate(b: any) {
@@ -809,6 +835,8 @@ export async function startUi(opts: UiOptions): Promise<UiHandle> {
       return [200, api.todosList({ owner: q("owner"), assignee: q("assignee"), project: q("project"), status: q("status"), section: q("section"), q: q("q"), limit: q("limit"), offset: q("offset") })];
     }
     if (is("POST", "/api/todos")) return [201, await api.todoCreate(await readJson(req))];
+    if (is("POST", "/api/todos/import")) return [201, await api.todoImport(await readJson(req))];
+    if (is("POST", "/api/todos/dispatch")) return [200, await api.todoDispatch(await readJson(req))];
     if (seg[1] === "todos" && seg.length >= 3) {
       const todoId = seg[2];
       if (seg.length === 3) {

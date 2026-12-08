@@ -158,7 +158,7 @@ right harness. Use the \`switchboard delegate\` CLI, or the \`delegate_send\`,
 \`delegate_status\`, \`delegate_result\` MCP tools when you are mid-reasoning. Add
 \`--json\` for machine output.
 
-Harnesses: \`claude-code\`, \`hermes\`, \`codex\`, \`grokbot\`, \`buzz\`.
+Harnesses: \`claude-code\`, \`hermes\`, \`codex\`, \`grokbot\`.
 
 1. Send a task. Context is packaged for you: pass \`--context-query\` to auto-pull the most
    relevant Home memory notes, or name note paths explicitly. The child gets one concise,

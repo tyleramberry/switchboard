@@ -25,7 +25,7 @@ function sh(args, env) { return spawnSync(process.execPath, [CLI, ...args], { en
 // ---------------------------------------------------------------------------
 // 1. Harness installers: --dry-run on all 5, into temp config dirs
 // ---------------------------------------------------------------------------
-const HARNESSES = ["hermes", "claude-code", "codex", "grokbot", "buzz"];
+const HARNESSES = ["hermes", "claude-code", "codex", "grokbot"];
 const home1 = mktemp();
 sh(["init"], { SWITCHBOARD_HOME: home1 });
 const harnessMatrix = [];

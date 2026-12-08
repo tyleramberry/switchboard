@@ -25,7 +25,7 @@ import { MemoryStore } from "./memory.js";
 import { Scrubber } from "./scrub.js";
 import { PolicyError } from "./secret-run.js";
 
-export const HARNESSES = ["claude-code", "hermes", "codex", "grokbot", "buzz"] as const;
+export const HARNESSES = ["claude-code", "hermes", "codex", "grokbot"] as const;
 export type Harness = (typeof HARNESSES)[number];
 
 export const DELEGATE_STATUSES = ["queued", "running", "completed", "failed", "timed_out", "cancelled"] as const;
@@ -74,7 +74,7 @@ export interface Delegation {
   startedAt: string | null;
   completedAt: string | null;
   timeoutMs: number;
-  /** Bot or channel a chat harness was messaged on ("" for CLI harnesses). */
+  /** Bot a chat harness was messaged on ("" for CLI harnesses). */
   target: string;
 }
 
@@ -82,7 +82,7 @@ export interface DelegateSendInput {
   to: string;
   task: string;
   from?: string;
-  /** Chat harnesses only: the bot (grokbot) or channel (buzz, optionally `<channel>@<agent>`). */
+  /** Chat harnesses only (grokbot): the bot to message. */
   target?: string;
   contextQuery?: string;
   contextNotes?: string[];
@@ -114,7 +114,7 @@ export interface ExecAdapter extends AdapterBase {
 export interface SentRef {
   /** Message/event id of the sent message, when the CLI reports one. */
   ref: string | null;
-  /** Our own author id (e.g. a Nostr pubkey), so our message is never read back as the reply. */
+  /** Our own author id, when the CLI reports one, so our message is never read back as the reply. */
   author: string | null;
 }
 
@@ -147,8 +147,6 @@ export interface ChatAdapter extends AdapterBase {
 
 export type HarnessAdapter = ExecAdapter | ChatAdapter;
 
-const HEX64 = /^[0-9a-f]{64}$/i;
-
 function parseJson(stdout: string): any {
   const s = stdout.trim();
   if (!s) return null;
@@ -165,27 +163,6 @@ function parseJson(stdout: string): any {
     }
     return null;
   }
-}
-
-/** Depth-first walk over every object in a parsed JSON value. */
-function* objects(v: any, depth = 0): Generator<Record<string, any>> {
-  if (depth > 8 || v === null || typeof v !== "object") return;
-  if (Array.isArray(v)) {
-    for (const x of v) yield* objects(x, depth + 1);
-    return;
-  }
-  yield v;
-  for (const x of Object.values(v)) yield* objects(x, depth + 1);
-}
-
-function eventId(o: Record<string, any>): string | null {
-  for (const k of ["id", "event_id", "eventId"]) if (typeof o[k] === "string" && HEX64.test(o[k])) return o[k];
-  return null;
-}
-
-function eventAuthor(o: Record<string, any>): string | null {
-  for (const k of ["pubkey", "author", "sender"]) if (typeof o[k] === "string" && o[k]) return o[k];
-  return null;
 }
 
 /**
@@ -209,14 +186,6 @@ function grokBotEntryText(e: any): string {
     return [m.widget.prompt, ...opts].join("\n");
   }
   return typeof m?.content === "string" ? m.content : "";
-}
-
-/** Split a buzz target `<channel>[@<agent>]`; the agent falls back to SWITCHBOARD_BUZZ_AGENT. */
-export function buzzTarget(target: string, env: NodeJS.ProcessEnv): { channel: string; agent: string } {
-  const at = target.indexOf("@");
-  const channel = (at === -1 ? target : target.slice(0, at)).trim();
-  const agent = (at === -1 ? env.SWITCHBOARD_BUZZ_AGENT ?? "" : target.slice(at + 1)).trim().replace(/^@/, "");
-  return { channel, agent };
 }
 
 export const ADAPTERS: Record<Harness, HarnessAdapter> = {
@@ -272,53 +241,6 @@ export const ADAPTERS: Record<Harness, HarnessAdapter> = {
       return { cursor, replies };
     },
   },
-  // Buzz is a Nostr relay chat; its agents (buzz-acp) answer @mentions in a channel thread.
-  buzz: {
-    kind: "chat",
-    name: "buzz",
-    bin: (e) => e.SWITCHBOARD_BUZZ_BIN || "buzz",
-    installHint: "install the Buzz CLI and pair it with `buzz auth desktop pair` (approve in Buzz), or set SWITCHBOARD_BUZZ_BIN",
-    targetEnv: "SWITCHBOARD_BUZZ_CHANNEL",
-    targetHint: "pass --target <channel-uuid>[@<agent>] or set SWITCHBOARD_BUZZ_CHANNEL (list channels with `buzz channels list`)",
-    preRead: false,
-    delta: false,
-    env: { BUZZ_OUTPUT_FORMAT: "json" },
-    sendArgv: (bin, target, prompt, env) => {
-      const { channel, agent } = buzzTarget(target, env);
-      const content = agent ? `@${agent} ${prompt}` : prompt;
-      return [bin, "messages", "send", "--channel", channel, `--content=${content}`];
-    },
-    parseSend: (stdout) => {
-      const j = parseJson(stdout);
-      for (const o of objects(j)) {
-        const id = eventId(o);
-        if (id) return { ref: id, author: eventAuthor(o) };
-      }
-      return { ref: null, author: null };
-    },
-    readArgv: (bin, target, { sent }) => {
-      const { channel } = buzzTarget(target, {});
-      return [bin, "messages", "thread", "--channel", channel, "--event", sent?.ref ?? ""];
-    },
-    parseRead: (stdout, { sent, prompt }) => {
-      const j = parseJson(stdout);
-      const seen = new Set<string>();
-      const msgs: { at: number; text: string }[] = [];
-      for (const o of objects(j)) {
-        const id = eventId(o);
-        if (!id || seen.has(id) || typeof o.content !== "string") continue;
-        seen.add(id);
-        if (id === sent?.ref) continue;
-        const author = eventAuthor(o);
-        if (sent?.author && author === sent.author) continue;
-        if (o.content.trim() === prompt.trim() || o.content.trim().endsWith(prompt.trim())) continue;
-        if (!o.content.trim()) continue;
-        msgs.push({ at: Number(o.created_at ?? o.createdAt ?? 0), text: o.content });
-      }
-      msgs.sort((a, b) => a.at - b.at);
-      return { cursor: null, replies: msgs.map((m) => m.text) };
-    },
-  },
 };
 
 export function isHarness(v: unknown): v is Harness {
@@ -342,9 +264,9 @@ export function childEnv(env: NodeJS.ProcessEnv, homeRoot: string, extra: Record
   if (env.TMPDIR) out.TMPDIR = env.TMPDIR;
   // macOS harness CLIs look up their own login in the Keychain by account name.
   for (const k of [
-    "USER", "LOGNAME", "BUZZ_RELAY_URL",
+    "USER", "LOGNAME",
     "SWITCHBOARD_CLAUDE_BIN", "SWITCHBOARD_HERMES_BIN", "SWITCHBOARD_CODEX_BIN",
-    "SWITCHBOARD_GROKBOT_BIN", "SWITCHBOARD_BUZZ_BIN",
+    "SWITCHBOARD_GROKBOT_BIN",
   ]) {
     if (env[k]) out[k] = String(env[k]);
   }
@@ -450,9 +372,9 @@ export class DelegationStore {
     }
     const target = String(input?.target ?? "").trim();
     if (target) {
-      if (ADAPTERS[to as Harness].kind !== "chat") throw new DelegateError(`--target only applies to grokbot and buzz, not ${to}`);
+      if (ADAPTERS[to as Harness].kind !== "chat") throw new DelegateError(`--target only applies to grokbot, not ${to}`);
       if (target.length > DELEGATE_LIMITS.target || /[\0\n\r]/.test(target) || target.startsWith("-")) {
-        throw new DelegateError("--target must be a bot or channel name (no newlines, not starting with -)");
+        throw new DelegateError("--target must be a bot name (no newlines, not starting with -)");
       }
     }
     return { to, from, task, contextQuery, contextNotes, workdir, target, timeoutMs: Math.floor(timeoutMs), saveHandoff: !!input?.saveHandoff };
@@ -756,7 +678,6 @@ export async function runDelegation(
   if (adapter.kind === "chat") {
     v.target = v.target || String(env[adapter.targetEnv] ?? "").trim();
     if (!v.target) throw new DelegateError(`${v.to} needs a target: ${adapter.targetHint}`);
-    if (v.to === "buzz" && !buzzTarget(v.target, env).channel) throw new DelegateError(`buzz needs a channel: ${adapter.targetHint}`);
   }
 
   const { block, paths } = await packContext(deps.memory, v);

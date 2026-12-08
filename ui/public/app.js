@@ -630,7 +630,7 @@
   var TDPRIO = { p0: "err", p1: "warn", p2: "", p3: "" };
   var TD_STATUS = ["todo", "in_progress", "blocked", "done"];
   var TD_STATUS_LABEL = { todo: "To do", in_progress: "In progress", blocked: "Blocked", done: "Done" };
-  var TD_AGENTS = ["hermes", "claude-code", "codex", "grokbot", "buzz", "backend-dev", "frontend-dev", "qa-tester", "pm"];
+  var TD_AGENTS = ["hermes", "claude-code", "codex", "grokbot", "backend-dev", "frontend-dev", "qa-tester", "pm"];
 
   function tdQuery() {
     var qs = [];

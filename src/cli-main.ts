@@ -57,7 +57,7 @@ Usage:
   switchboard delegate <command> [--json]   cross-harness delegation (Chief of Staff)
       send --to <harness> --task T [--from H] [--context-query Q] [--workdir D]
              [--timeout S] [--save-handoff] [--target T]
-             --target: grokbot bot name, or buzz <channel-uuid>[@<agent>]
+             --target: grokbot bot name
       list [--to H] [--from H] [--status S] [--limit N]
       status <id> | result <id> | cancel <id>
   switchboard mysi <command> [--json]       personal model benchmarking (MSB 341 Decision 009)

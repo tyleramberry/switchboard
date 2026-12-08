@@ -539,14 +539,14 @@ export function buildServer(sb: Switchboard, opts: { instructions?: string } = {
       description:
         "Delegate a self-contained task, with shared Home memory context, to another harness CLI and get its scrubbed result back. Blocks until the harness finishes.",
       inputSchema: {
-        to: z.enum(HARNESSES).describe("target harness: claude-code, hermes, codex, grokbot, buzz"),
+        to: z.enum(HARNESSES).describe("target harness: claude-code, hermes, codex, grokbot"),
         task: z.string().min(1).max(20000),
         from: z.string().max(64).optional().describe("harness sending the task (default hermes)"),
         target: z
           .string()
           .max(200)
           .optional()
-          .describe("grokbot: bot name; buzz: channel uuid, optionally <channel>@<agent>. Defaults to SWITCHBOARD_GROKBOT_BOT / SWITCHBOARD_BUZZ_CHANNEL"),
+          .describe("grokbot only: the bot name (default SWITCHBOARD_GROKBOT_BOT)"),
         context_query: z.string().max(500).optional().describe("auto-pull the most relevant Home memory notes"),
         context_notes: z.array(z.string().max(500)).max(20).optional().describe("memory note paths to include as context"),
         workdir: z.string().max(4096).optional().describe("absolute working directory for the child"),

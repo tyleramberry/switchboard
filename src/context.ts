@@ -396,7 +396,7 @@ export async function hookCli(root: string, args: string[]): Promise<number> {
 }
 
 /**
- * MCP `instructions` for harnesses without hooks (Grokbot, Buzz, anything new): the same start
+ * MCP `instructions` for harnesses without hooks (Grokbot, anything new): the same start
  * context, computed when the server starts, so the client puts it in front of the model.
  */
 export function mcpInstructions(sb: Switchboard): string {

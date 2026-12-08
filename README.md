@@ -3,7 +3,7 @@
 One agent setup (memory, skills, secrets) for every harness.
 
 Switchboard keeps your agent context in one local directory ("Home") and gives every
-agent harness (Hermes, Claude Code, Grokbot, Buzz, Codex) the same door into it: a
+agent harness (Hermes, Claude Code, Codex, Grokbot) the same door into it: a
 local stdio MCP server. Secrets live in the macOS Keychain and are *used* through
 `secret_run`; no tool ever returns a secret value.
 
@@ -58,7 +58,7 @@ agent decides to use it:
 - **Autopilot** (`switchboard setup autopilot`): a launchd job runs `switchboard auto` every
   10 minutes: capture idle sessions, re-link skills, and `switchboard sync run` when Home has
   a git remote.
-- Harnesses without hooks (Grokbot, Buzz) get the same start context through the MCP
+- Harnesses without hooks (Grokbot) get the same start context through the MCP
   server's `instructions`.
 
 Codex skips new hooks until you trust them once (`codex`, then `/hooks`). Hermes loads the

@@ -190,13 +190,8 @@ test("a missing harness binary fails fast with an actionable error", async () =>
     assert.match(b.record.error, /grok-bot-cli/);
     assert.match(b.record.error, /SWITCHBOARD_GROKBOT_BIN/);
 
-    process.env.SWITCHBOARD_BUZZ_BIN = "/nonexistent/definitely-not-buzz";
-    const c = await sb.delegateSend({ to: "buzz", target: "chan-1@Goose", task: "hello", timeoutMs: 5000 });
-    assert.equal(c.record.status, "failed");
-    assert.match(c.record.error, /install the Buzz CLI/);
   } finally {
     delete process.env.SWITCHBOARD_HERMES_BIN;
-    delete process.env.SWITCHBOARD_BUZZ_BIN;
     if (savedGrok === undefined) delete process.env.SWITCHBOARD_GROKBOT_BIN;
     else process.env.SWITCHBOARD_GROKBOT_BIN = savedGrok;
     sb.close();
@@ -204,7 +199,7 @@ test("a missing harness binary fails fast with an actionable error", async () =>
 });
 
 test("adapters cover all five harnesses and never build a shell string", () => {
-  assert.deepEqual([...HARNESSES].sort(), ["buzz", "claude-code", "codex", "grokbot", "hermes"]);
+  assert.deepEqual([...HARNESSES].sort(), ["claude-code", "codex", "grokbot", "hermes"]);
   for (const h of HARNESSES) {
     const a = ADAPTERS[h];
     const bin = a.bin({});
@@ -215,21 +210,19 @@ test("adapters cover all five harnesses and never build a shell string", () => {
   }
   assert.deepEqual(ADAPTERS["claude-code"].kind === "exec" && ADAPTERS["claude-code"].argv("claude", "p"), ["claude", "-p", "p", "--output-format", "text"]);
   // chat harnesses go through their real messaging CLIs, never a made-up `run`/`-p` mode
-  const g = ADAPTERS.grokbot, b = ADAPTERS.buzz;
-  assert.ok(g.kind === "chat" && b.kind === "chat");
+  const g = ADAPTERS.grokbot;
+  assert.ok(g.kind === "chat");
   assert.equal(g.bin({}), "gbot");
   assert.deepEqual(g.sendArgv("gbot", "Researcher", "-rm me", {}), ["gbot", "send", "--json", "Researcher", "--", "-rm me"]);
-  assert.deepEqual(b.sendArgv("buzz", "chan-1@Goose", "hi", {}), ["buzz", "messages", "send", "--channel", "chan-1", "--content=@Goose hi"]);
-  assert.deepEqual(b.sendArgv("buzz", "chan-1", "hi", { SWITCHBOARD_BUZZ_AGENT: "Pi" }), ["buzz", "messages", "send", "--channel", "chan-1", "--content=@Pi hi"]);
 });
 
 test("child env passes USER/LOGNAME (Keychain logins) but no other parent variables", () => {
-  const env = childEnv({ PATH: "/bin", HOME: "/Users/x", USER: "x", LOGNAME: "x", OPENAI_API_KEY: "nope", BUZZ_PRIVATE_KEY: "nope" }, "/h");
+  const env = childEnv({ PATH: "/bin", HOME: "/Users/x", USER: "x", LOGNAME: "x", OPENAI_API_KEY: "nope", XAI_API_KEY: "nope" }, "/h");
   assert.equal(env.USER, "x");
   assert.equal(env.LOGNAME, "x");
   assert.equal(env.SWITCHBOARD_HOME, "/h");
   assert.equal("OPENAI_API_KEY" in env, false);
-  assert.equal("BUZZ_PRIVATE_KEY" in env, false);
+  assert.equal("XAI_API_KEY" in env, false);
 });
 
 /** Fast polling for the chat-harness tests. */
@@ -274,33 +267,6 @@ esac`,
   }
 });
 
-test("buzz: sends an @mention to the channel and returns the agent's thread replies", async () => {
-  const log = join(mocks, "buzz.log");
-  const root = "a".repeat(64), reply = "b".repeat(64);
-  const buzz = mock(
-    "buzz.sh",
-    `echo "$*" >> '${log}'; echo "fmt=$BUZZ_OUTPUT_FORMAT" >> '${log}'
-case "$2" in
-  send) echo '{"id":"${root}","pubkey":"me","created_at":1,"kind":9,"content":"@Goose task"}' ;;
-  thread) echo '{"messages":[{"id":"${root}","pubkey":"me","created_at":1,"content":"@Goose task"},{"id":"${reply}","pubkey":"goose","created_at":2,"content":"BUZZ REPLY"}]}' ;;
-esac`,
-  );
-  const restore = chatEnv({ SWITCHBOARD_BUZZ_BIN: buzz });
-  const sb = new Switchboard({ root: home.root, store });
-  try {
-    const { record } = await sb.delegateSend({ to: "buzz", target: "chan-1@Goose", task: "summarise", timeoutMs: 10_000 });
-    assert.equal(record.status, "completed", record.error);
-    assert.equal(record.result, "BUZZ REPLY");
-    const calls = readFileSync(log, "utf8");
-    assert.match(calls, /messages send --channel chan-1 --content=@Goose /);
-    assert.match(calls, new RegExp(`messages thread --channel chan-1 --event ${root}`));
-    assert.match(calls, /fmt=json/);
-  } finally {
-    restore();
-    sb.close();
-  }
-});
-
 test("chat harnesses: a missing target is refused before any record; no reply times out cleanly", async () => {
   const silent = mock("silent.sh", `case "$1" in send) echo '{"messageId":"m"}' ;; *) echo '{"cursor":"c","transcript":{"entries":[]}}' ;; esac`);
   const restore = chatEnv({ SWITCHBOARD_GROKBOT_BIN: silent });
@@ -308,8 +274,7 @@ test("chat harnesses: a missing target is refused before any record; no reply ti
   try {
     const n = sb.delegations.list().length;
     await assert.rejects(sb.delegateSend({ to: "grokbot", task: "x" }), /needs a target/);
-    await assert.rejects(sb.delegateSend({ to: "buzz", task: "x" }), /needs a target/);
-    await assert.rejects(sb.delegateSend({ to: "codex", target: "Bot", task: "x" }), /only applies to grokbot and buzz/);
+    await assert.rejects(sb.delegateSend({ to: "codex", target: "Bot", task: "x" }), /only applies to grokbot/);
     assert.equal(sb.delegations.list().length, n);
     const { record } = await sb.delegateSend({ to: "grokbot", target: "Quiet", task: "x", timeoutMs: 1_000 });
     assert.equal(record.status, "timed_out");

@@ -12,21 +12,19 @@ idempotent (a re-run prints `no changes: already set up`). It refuses to run unt
 | Claude Code | **tested** (2.1.294, temp `CLAUDE_CONFIG_DIR`; **installed on the real Air 2026-11-16**, `claude mcp get switchboard` → connected) | user scope `mcpServers.switchboard` in `$CLAUDE_CONFIG_DIR/.claude.json` (default `~/.claude.json`) | managed block in `<dir>/CLAUDE.md` that imports `@Home/AGENTS.md` | one symlink per skill in `<dir>/skills` (re-run setup after adding a skill; MCP `skill_list` sees it immediately) |
 | Codex | **UNTESTED** (not installed) | managed block in `$CODEX_HOME/config.toml` (`[mcp_servers.switchboard]` + `.env`) | managed block in `$CODEX_HOME/AGENTS.md` | symlinks in `$CODEX_HOME/skills` |
 | Grokbot | **manual** (Grok Bot desktop 1.7.0 on the Air) | none: bots run on Grok Bot's cloud computer, and the app has no local MCP config (the old `~/.grokbot/grokbot.json` target is not read). Delegation goes through `gbot` (npm `grok-bot-cli`, community CLI that reuses the desktop session) | manual: paste the start-here rule into the bot's instructions | `gbot skills add <Home>/skills/<name>` (account-wide library) |
-| Buzz | **manual** | Buzz runs agents via buzz-acp as Claude Code / Codex / Goose; run `setup claude-code` or `setup codex` as the OS user that runs buzz-acp. Delegation posts an @mention with `buzz messages send` after `buzz auth desktop pair` | via the underlying harness | via the underlying harness |
 
-### Delegating to chat harnesses (Grokbot, Buzz)
+### Delegating to Grok Bot
 
 Claude Code, Hermes and Codex take a prompt and print an answer, so `delegate send` runs them
-once. Grok Bot and Buzz agents live behind messaging CLIs, so Switchboard sends the task as a
+once. Grok Bot bots live behind a messaging CLI, so Switchboard sends the task as a
 message and polls the conversation until the agent's replies have stopped changing for 20 s
 (or the timeout passes, keeping any partial reply):
 
 ```bash
-switchboard delegate send --to grokbot --target Researcher --task "..."      # gbot send + gbot thread
-switchboard delegate send --to buzz --target <channel-uuid>@Goose --task "..." # buzz messages send + thread
+switchboard delegate send --to grokbot --target Researcher --task "..."   # gbot send + gbot thread
 ```
 
-Defaults: `SWITCHBOARD_GROKBOT_BOT`, `SWITCHBOARD_BUZZ_CHANNEL`, `SWITCHBOARD_BUZZ_AGENT`.
+Default target: `SWITCHBOARD_GROKBOT_BOT`.
 
 **gbot on Grok Bot 1.1+ (verified with app 1.7.0, 2026-12-05).** Stock `grok-bot-cli` 0.12.5
 fails every call with `404 The request could not be routed` (upstream issues #168/#171). The Air
@@ -53,6 +51,9 @@ Hermes loads `AGENTS.md` only from the current working directory; `SOUL.md` in
 and names Home's AGENTS.md by path. Hermes scans context files for prompt injection; the
 block is plain instructions and passed.
 
+Buzz was dropped from scope on 2026-12-07 (no longer used); its installer and delegation
+adapter were removed.
+
 ## Sources for untested formats
 
 - Codex: `config.toml` `[mcp_servers.<id>]` with `command`, `args`, `env` table,
@@ -61,8 +62,6 @@ block is plain instructions and passed.
 - Grokbot: `docs/cli/mcp.md` in the GrokBot repo (`grokbot mcp add|set`, config at
   `~/.grokbot/grokbot.json`, servers under `mcp.servers`). If your file is JSON5,
   setup refuses and prints the `grokbot mcp set` command instead.
-- Buzz: block/buzz `AGENTS.md` and third-party guides: buzz-acp delegates to
-  Claude Code / Codex / Goose; MCP pass-through is not documented.
 
 ## Running against your real config
 

@@ -4,14 +4,12 @@ import { planHermes } from "./hermes.js";
 import { planClaude } from "./claude.js";
 import { planCodex } from "./codex.js";
 import { planGrokbot } from "./grokbot.js";
-import { planBuzz } from "./buzz.js";
 import { homePaths } from "../home.js";
 
 export const HARNESSES: Record<string, (o: SetupOptions) => Plan> = {
   hermes: planHermes,
   "claude-code": planClaude,
   grokbot: planGrokbot,
-  buzz: planBuzz,
   codex: planCodex,
 };
 
@@ -24,4 +22,4 @@ export async function runSetup(harness: string, opts: SetupOptions): Promise<num
   return applyPlan(plan(opts), opts);
 }
 
-export { planHermes, planClaude, planCodex, planGrokbot, planBuzz };
+export { planHermes, planClaude, planCodex, planGrokbot };

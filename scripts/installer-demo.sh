@@ -29,7 +29,6 @@ step env HERMES_HOME="$B/hermes" hermes skills list
 print "\n# Claude Code native skills dir needs one re-run of setup (symlink per skill):"
 step "${SB[@]}" setup claude-code --config-dir "$B/claude"
 step ls -l "$B/claude/skills"
-print "\n## Codex / Grokbot (UNTESTED: not installed) and Buzz (manual)"
+print "\n## Codex / Grokbot"
 step "${SB[@]}" setup codex --config-dir "$B/codex" --dry-run
 step "${SB[@]}" setup grokbot --config-dir "$B/grokbot" --dry-run
-step "${SB[@]}" setup buzz

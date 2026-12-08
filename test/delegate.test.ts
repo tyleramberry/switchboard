@@ -209,6 +209,7 @@ test("adapters cover all five harnesses and never build a shell string", () => {
     assert.ok(argv.some((x) => x === "the prompt" || x.endsWith("the prompt")), `${h} passes the prompt as one argv element`);
   }
   assert.deepEqual(ADAPTERS["claude-code"].kind === "exec" && ADAPTERS["claude-code"].argv("claude", "p"), ["claude", "-p", "p", "--output-format", "text"]);
+  assert.deepEqual(ADAPTERS.codex.kind === "exec" && ADAPTERS.codex.argv("codex", "p"), ["codex", "exec", "--skip-git-repo-check", "p"]);
   // chat harnesses go through their real messaging CLIs, never a made-up `run`/`-p` mode
   const g = ADAPTERS.grokbot;
   assert.ok(g.kind === "chat");

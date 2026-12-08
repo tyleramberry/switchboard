@@ -207,7 +207,8 @@ export const ADAPTERS: Record<Harness, HarnessAdapter> = {
     kind: "exec",
     name: "codex",
     bin: (e) => e.SWITCHBOARD_CODEX_BIN || "codex",
-    argv: (bin, prompt) => [bin, "exec", prompt],
+    // Delegations default to Home or $HOME, which codex refuses to run in unless told to skip its git check.
+    argv: (bin, prompt) => [bin, "exec", "--skip-git-repo-check", prompt],
     installHint: "npm i -g @openai/codex",
   },
   // Grok Bot has no first-party CLI; bots run on a cloud computer behind the desktop app.

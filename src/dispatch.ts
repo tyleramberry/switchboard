@@ -794,7 +794,7 @@ export class Dispatcher {
     }
 
     this.rows.finish(rowId, { status: "failed", outcome, summary, error });
-    const what = `${row.harness} ${OUTCOME_LABEL[outcome]}${dl}${error ? `: ${error}` : ""}`;
+    const what = `${row.harness} ${OUTCOME_LABEL[outcome]}${dl}${error ? `: ${error.replace(/[.\s]+$/, "")}` : ""}`;
     if (todo.status === "done") {
       await this.note(todo.id, `${what}. The task was already closed, so nothing else was done.`);
       return true;

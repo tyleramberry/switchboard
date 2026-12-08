@@ -292,7 +292,11 @@ test("real-model answers on a card are scrubbed of secrets, credential shapes an
   const suite = await sb.mysiCreateSuite({ name: "scrub", tasks: [{ prompt: "Introduce yourself." }], models: MODELS.slice(0, 2) });
   const stub = (async (_url: any, init: any) => {
     const model = JSON.parse(init.body).model as string;
-    const content = `Hi, I am ${model.split("/")[1].toUpperCase()} (${model}). Token ${VALUE} and ghp_${"a".repeat(36)}. ` + "lorem ipsum ".repeat(3000);
+    const [vendor, name] = model.split("/");
+    const family = name.split("-")[0];
+    const content =
+      `Hi, I am ${name.toUpperCase()} (${model}). As ${family[0].toUpperCase() + family.slice(1)}, made by ${vendor}, I'd say hello. ` +
+      `Token ${VALUE} and ghp_${"a".repeat(36)}. ` + "lorem ipsum ".repeat(3000);
     return new Response(JSON.stringify({ choices: [{ message: { content } }], usage: { prompt_tokens: 3, completion_tokens: 4 } }), { status: 200 });
   }) as unknown as typeof fetch;
   const scoped = new Switchboard({ root: home.root, store, mysiFetch: stub });
@@ -308,6 +312,10 @@ test("real-model answers on a card are scrubbed of secrets, credential shapes an
     assert.equal(card.details.includes(OPENROUTER_KEY), false);
     assert.equal(/ghp_a{36}/.test(card.details), false);
     assertNoModelIds(JSON.stringify(card), "real-mode card");
+    for (const word of ["openai", "anthropic", "gpt", "claude"]) {
+      assert.equal(new RegExp(`\\b${word}\\b`, "i").test(card.details), false, `details leaked ${word}`);
+    }
+    assert.match(card.details, /I'd say hello/);
   } finally {
     scoped.close();
   }

@@ -54,16 +54,22 @@ function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** Model ids, and their name part after the vendor slash, that must not appear on a card. */
+/**
+ * Model ids, their name after the vendor slash, the vendor and the model family ("As Claude,
+ * made by Anthropic") must not appear on a card. Whole words only, so ordinary words survive.
+ */
 function modelNeedles(models: string[]): RegExp | null {
   const parts = new Set<string>();
   for (const m of models) {
     parts.add(m);
-    const tail = m.split("/").pop() ?? "";
+    const [vendor, tail] = m.includes("/") ? [m.slice(0, m.indexOf("/")), m.slice(m.indexOf("/") + 1)] : ["", m];
     if (tail.length >= 4) parts.add(tail);
+    if (vendor.length >= 3) parts.add(vendor);
+    const family = tail.split(/[-:.\d]/)[0];
+    if (family.length >= 3) parts.add(family);
   }
   const list = [...parts].filter(Boolean).sort((a, b) => b.length - a.length).map(escapeRe);
-  return list.length ? new RegExp(list.join("|"), "gi") : null;
+  return list.length ? new RegExp(`(?<![A-Za-z0-9])(?:${list.join("|")})(?![A-Za-z0-9])`, "gi") : null;
 }
 
 /** Remove secret values (every encoding), credential shapes and model ids from card text. */

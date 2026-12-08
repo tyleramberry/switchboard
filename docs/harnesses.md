@@ -11,6 +11,7 @@ idempotent (a re-run prints `no changes: already set up`). It refuses to run unt
 | Hermes | **tested** (v0.23.0, temp `HERMES_HOME`; **installed on the real Air `~/.hermes` 2026-11-16**, `hermes mcp test switchboard` → 7 tools) | `config.yaml` → `mcp_servers.switchboard` (stdio) | managed block in `$HERMES_HOME/SOUL.md` | `skills.external_dirs` += `Home/skills` (live: new skills appear without re-running) |
 | Claude Code | **tested** (2.1.294, temp `CLAUDE_CONFIG_DIR`; **installed on the real Air 2026-11-16**, `claude mcp get switchboard` → connected) | user scope `mcpServers.switchboard` in `$CLAUDE_CONFIG_DIR/.claude.json` (default `~/.claude.json`) | managed block in `<dir>/CLAUDE.md` that imports `@Home/AGENTS.md` | one symlink per skill in `<dir>/skills` (re-run setup after adding a skill; MCP `skill_list` sees it immediately) |
 | Codex | **UNTESTED** (not installed) | managed block in `$CODEX_HOME/config.toml` (`[mcp_servers.switchboard]` + `.env`) | managed block in `$CODEX_HOME/AGENTS.md` | symlinks in `$CODEX_HOME/skills` |
+| Cursor | **UNTESTED** natively (no `cursor-agent` CLI here; formats from Cursor's docs and the Cursor SDK in T3 Code; see below) | `~/.cursor/mcp.json` → `mcpServers.switchboard` (stdio) | no global rules file exists, so the start-here rule rides in the `sessionStart` hook context | Cursor already reads `~/.claude/skills` and `~/.codex/skills`; links go into `~/.cursor/skills` only when Claude has none |
 | Grokbot | **manual** (Grok Bot desktop 1.7.0 on the Air) | none: bots run on Grok Bot's cloud computer, and the app has no local MCP config (the old `~/.grokbot/grokbot.json` target is not read). Delegation goes through `gbot` (npm `grok-bot-cli`, community CLI that reuses the desktop session) | manual: paste the start-here rule into the bot's instructions | `gbot skills add <Home>/skills/<name>` (account-wide library) |
 
 ### Delegating to Grok Bot
@@ -44,6 +45,44 @@ Hermes turn in a temp `HERMES_HOME` was not attempted so no model spend or crede
 was needed. The cross-process handoff is proven at the MCP level instead
 (`docs/evidence/handoff.txt`).
 
+## Cursor and T3 Code
+
+One command: `switchboard setup cursor` (try `--dry-run` first), then restart Cursor or T3 Code.
+
+T3 Code runs each agent through a provider, and each provider reads its own harness config:
+
+| T3 provider | What it loads | What Switchboard gives it |
+|---|---|---|
+| Claude | Claude Code through the Agent SDK with setting sources `user`, `project`, `local` and `CLAUDE_CODE_ENTRYPOINT=t3-code` (read from T3 Code's bundle) | everything from `setup claude-code`: MCP server in `~/.claude.json`, hooks in `~/.claude/settings.json`, skills, CLAUDE.md. Sessions are captured as Claude Code sessions and count as typed (only `claude -p`, entrypoint `sdk-cli`, is scripted) |
+| Cursor | the Cursor SDK with setting sources `project`, `user`, `team`, `mdm`, `plugins` (so `~/.cursor/mcp.json` and `~/.cursor/hooks.json`), Claude Code's user hooks and `~/.claude/skills` / `~/.codex/skills` (third-party imports, on by default) | `setup cursor`. Before it, only the auto-context reaches Cursor sessions (through the Claude hooks); there are no MCP tools |
+| Codex | Codex with `~/.codex` | `setup codex` (not verified inside T3 Code) |
+
+How the Cursor hooks work (`src/cursor.ts`):
+
+- `sessionStart` → `{ "additional_context": ... }`: recent handoffs and sessions, notes about the
+  workspace's project, and the start-here rule.
+- `beforeSubmitPrompt` can only allow or block, so it returns `{ "continue": true }` and holds
+  the memory that matches the prompt; the next `postToolUse` returns it as `additional_context`
+  (after that tool's result). A turn with no tool call gets no per-prompt memory.
+- `stop` (end of each turn) and `sessionEnd` capture that conversation into `memory/sessions/`.
+  The autopilot also captures every conversation from
+  `~/.cursor/projects/*/agent-transcripts/<id>/<id>.jsonl`. Subagent transcripts
+  (`<id>/subagents/`) are skipped, and T3 and Cursor wrappers are stripped.
+- Cursor also runs `~/.claude/settings.json` hooks, so `hook claude-code` receives Cursor
+  payloads (they carry `cursor_version`). Until `setup cursor` runs, it acts as `cursor` and
+  answers in Claude's nested format. After setup, it does nothing inside Cursor so context is
+  not injected twice.
+- With no hooks at all, the MCP server's `instructions` (the same start context) still reach the
+  model: Cursor reads them from the server's initialize reply and shows them on the tool
+  namespace as `namespaceUseInstructions`.
+
+Evidence (2026-12-07): `~/agent-home/.switchboard/context-seen.json` has `claude-code:agent-<id>`
+entries whose ids match T3-Cursor transcript folders, and those sessions received the
+"Switchboard auto-context" block. The Cursor SDK in `T3 Code (Beta).app` builds every hook
+payload with `session_id`, `cursor_version`, `workspace_roots` and `transcript_path`.
+
+Not verified: a native `~/.cursor/hooks.json` run, and the `postToolUse` handover in a live session.
+
 ## Why Hermes gets SOUL.md and not AGENTS.md
 
 Hermes loads `AGENTS.md` only from the current working directory; `SOUL.md` in
@@ -59,6 +98,8 @@ adapter were removed.
 - Codex: `config.toml` `[mcp_servers.<id>]` with `command`, `args`, `env` table,
   `startup_timeout_sec`, `tool_timeout_sec`; global `AGENTS.md` in `CODEX_HOME`
   (Codex docs and community installers, reached via web search on the build night).
+- Cursor: Cursor docs pages Hooks, Third-party hooks, MCP, Skills and Rules (fetched
+  2026-12-07), plus the Cursor SDK bundled in T3 Code and Cursor.app's `cursor-agent-exec`.
 - Grokbot: `docs/cli/mcp.md` in the GrokBot repo (`grokbot mcp add|set`, config at
   `~/.grokbot/grokbot.json`, servers under `mcp.servers`). If your file is JSON5,
   setup refuses and prints the `grokbot mcp set` command instead.

@@ -47,7 +47,7 @@ export function hookCommand(root: string, harness: string): string {
   return `SWITCHBOARD_HOME=${shq(root)} ${shq(command)} ${shq(args[0])} hook ${harness}`;
 }
 
-const OUR_HOOK_RE = /SWITCHBOARD_HOME=.*cli\.js'? hook [a-z-]+/;
+export const OUR_HOOK_RE = /SWITCHBOARD_HOME=.*cli\.js'? hook [a-z-]+/;
 
 /**
  * Insert or replace Switchboard's command hook for each event in a Claude Code / Codex style

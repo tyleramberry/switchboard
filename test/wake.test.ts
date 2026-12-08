@@ -60,7 +60,7 @@ function fakeBin(name: string, reply: string, code = 0, stderr = ""): { bin: str
   const bin = join(scratch, `${name}.sh`);
   writeFileSync(
     bin,
-    `#!/bin/sh\npwd > '${log}'\nfor a in "$@"; do printf '%s\\n' "$a" >> '${log}'; done\nprintf '%s' '${reply}'\n${stderr ? `printf '%s' '${stderr}' >&2\n` : ""}exit ${code}\n`,
+    `#!/bin/sh\npwd > '${log}'\nprintf '%s' "$CODEX_HOME" > '${log}.codex-home'\nfor a in "$@"; do printf '%s\\n' "$a" >> '${log}'; done\nprintf '%s' '${reply}'\n${stderr ? `printf '%s' '${stderr}' >&2\n` : ""}exit ${code}\n`,
     { mode: 0o755 },
   );
   chmodSync(bin, 0o755);
@@ -185,6 +185,8 @@ test("Codex and Hermes resume argv; Hermes session lines are dropped from the re
   const hm = fakeBin("hermes", "Session: local-777\nHermes continued.\n\nsession_id: local-777\n");
   process.env.SWITCHBOARD_CODEX_BIN = cx.bin;
   process.env.SWITCHBOARD_HERMES_BIN = hm.bin;
+  const prevCodexHome = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = sources.codexDir;
   const sb = new Switchboard({ root: h.root, store });
   try {
     const a = await sb.inboxSubmit(card("codex", "01a2537e-d30e-7102-9ae4-de0e1ecf0d69", proj));
@@ -193,8 +195,9 @@ test("Codex and Hermes resume argv; Hermes session lines are dropped from the re
     assert.equal(ad.wake?.status, "woken", JSON.stringify(ad.wake));
     const [cwdA, ...argvA] = readFileSync(cx.log, "utf8").trimEnd().split("\n");
     assert.equal(cwdA, proj);
-    assert.deepEqual(argvA.slice(0, 4), ["exec", "resume", "--skip-git-repo-check", "01a2537e-d30e-7102-9ae4-de0e1ecf0d69"]);
-    assert.match(argvA.slice(4).join("\n"), /Decision \(his own words\): use Inter, but bolder/);
+    assert.deepEqual(argvA.slice(0, 6), ["exec", "resume", "--skip-git-repo-check", "-c", 'sandbox_mode="workspace-write"', "01a2537e-d30e-7102-9ae4-de0e1ecf0d69"]);
+    assert.match(argvA.slice(6).join("\n"), /Decision \(his own words\): use Inter, but bolder/);
+    assert.equal(readFileSync(`${cx.log}.codex-home`, "utf8"), sources.codexDir, "the resume sees the same CODEX_HOME the session lives in");
     assert.equal(ad.wake?.reply, "Codex continued.");
 
     const b = await sb.inboxSubmit(card("hermes", "local-777", proj));
@@ -207,6 +210,8 @@ test("Codex and Hermes resume argv; Hermes session lines are dropped from the re
     sb.close();
     delete process.env.SWITCHBOARD_CODEX_BIN;
     delete process.env.SWITCHBOARD_HERMES_BIN;
+    if (prevCodexHome === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = prevCodexHome;
     h.cleanup();
   }
 });
@@ -251,6 +256,28 @@ test("wake failures are recorded on the card, never silent", async () => {
     db.close();
     assert.equal(reapStaleWakes(sb), 1);
     assert.match(sb.inbox.get(e.id).wake!.error, /stopped without reporting back/);
+  } finally {
+    sb.close();
+    delete process.env.SWITCHBOARD_CLAUDE_BIN;
+    h.cleanup();
+  }
+});
+
+test("a resumed turn that ends with a question opens the next card for the same session", async () => {
+  const h = home();
+  const proj = dir("proj-chain");
+  const f = fakeBin("claude-chain", "Saved README.md.\n\nShould I commit it?");
+  process.env.SWITCHBOARD_CLAUDE_BIN = f.bin;
+  const sb = new Switchboard({ root: h.root, store });
+  try {
+    const a = await sb.inboxSubmit(card("claude-code", "cc-chain", proj));
+    await sb.inboxDecide(a.id, { decision: "1" });
+    assert.equal((await settled(sb, a.id)).wake?.status, "woken");
+    const next = sb.inbox.openForSession("claude-code", "cc-chain");
+    assert.equal(next.length, 1);
+    assert.equal(next[0].title, "Should I commit it?");
+    assert.equal(next[0].origin, "auto");
+    assert.deepEqual(next[0].session, { id: "cc-chain", cwd: proj });
   } finally {
     sb.close();
     delete process.env.SWITCHBOARD_CLAUDE_BIN;

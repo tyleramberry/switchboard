@@ -166,8 +166,10 @@ export interface Resumer {
 
 /**
  * Headless resume per harness (checked live against claude 2.1.316, codex-cli 0.158.0, Hermes
- * v0.23.6). Each keeps the same session id and appends to the same transcript. No permission
- * flags: the harness's own settings decide, as for `delegate send`.
+ * v0.23.6). Each keeps the same session id and appends to the same transcript. Claude and Hermes
+ * get no permission flags: the harness's own settings decide, as for `delegate send`. `codex exec`
+ * defaults to a read-only sandbox, which would leave the resumed turn unable to do the work, so
+ * Codex gets workspace-write (writes only inside the session's folder and temp dirs, no network).
  */
 export const RESUMERS: Record<string, Resumer> = {
   "claude-code": {
@@ -177,7 +179,7 @@ export const RESUMERS: Record<string, Resumer> = {
   },
   codex: {
     bin: (e) => e.SWITCHBOARD_CODEX_BIN || "codex",
-    argv: (bin, id, prompt) => [bin, "exec", "resume", "--skip-git-repo-check", id, prompt],
+    argv: (bin, id, prompt) => [bin, "exec", "resume", "--skip-git-repo-check", "-c", 'sandbox_mode="workspace-write"', id, prompt],
     reply: (out) => out.trim(),
   },
   hermes: {
@@ -195,6 +197,9 @@ export const RESUMERS: Record<string, Resumer> = {
 export function canWake(harness: string): boolean {
   return !!RESUMERS[harnessKey(harness)];
 }
+
+/** The resumed session lives under the harness's config dir, so the child must see the same one. */
+const CONFIG_DIR_VARS = ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "HERMES_HOME"];
 
 export const WAKE_LIMITS = { reply: 4_000, error: 1_000 } as const;
 
@@ -297,7 +302,9 @@ export async function runWake(sb: Switchboard, id: string, env: NodeJS.ProcessEn
   const prompt = sc.scrub(wakePrompt(card)).text;
   const bin = r.bin(env);
   const argv = r.argv(bin, card.session.id, prompt);
-  const res = await runChild({ bin: argv[0], args: argv.slice(1) }, { cwd, env: childEnv(env, root), timeoutMs: Math.max(1_000, deadline - Date.now()) });
+  const dirs: Record<string, string> = {};
+  for (const k of CONFIG_DIR_VARS) if (env[k]) dirs[k] = String(env[k]);
+  const res = await runChild({ bin: argv[0], args: argv.slice(1) }, { cwd, env: childEnv(env, root, dirs), timeoutMs: Math.max(1_000, deadline - Date.now()) });
   const reply = clip(redact(sc, r.reply(res.out)), WAKE_LIMITS.reply);
   if (res.spawnError) return fail(`could not run ${harness} (${bin}): ${res.spawnError}`);
   if (res.timedOut) return fail(`the resumed turn timed out after ${Math.round(timeoutMs / 1000)}s`, reply);
@@ -305,6 +312,8 @@ export async function runWake(sb: Switchboard, id: string, env: NodeJS.ProcessEn
     const err = redact(sc, res.err.trim() || res.out.trim()).slice(-WAKE_LIMITS.error);
     return fail(`${harness} exited with code ${res.code}${err ? `: ${err}` : ""}`, reply);
   }
+  // The resumed turn's own Stop hook usually opens the follow-up card; this covers harnesses whose hooks are off.
+  await autoAskFromStop(sb, harness, { session_id: card.session.id, cwd, last_assistant_message: r.reply(res.out) }).catch(() => null);
   card = sb.inbox.setWake(id, { status: "woken", reply });
   await sb.recordAudit({ action: "inbox_wake", outcome: "ok", harness: card.harness, target: id, summary: `resumed ${harness} session for ${id}` });
   return card;

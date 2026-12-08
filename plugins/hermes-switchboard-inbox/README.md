@@ -7,7 +7,8 @@ copy-pasting a token or switching windows.
 
 - **Status-bar chip** with the open-decision count (`inbox N`), click to open the page.
 - **Dockable pane** (right) and a **full page** at `/switchboard-inbox` with a single-card focus
-  view: title, summary, option buttons, a custom-feedback field, a **Save as rule** toggle, and
+  view: title, summary, collapsible details (long text such as MySI's blind answers, shown as
+  plain text), option buttons, a custom-feedback field, a **Save as rule** toggle, and
   snooze.
 - **Keyboard shortcuts** while the view is focused and you are not typing in a field:
   `1`-`4` pick an option, `s` snooze 2h, `r` refresh.

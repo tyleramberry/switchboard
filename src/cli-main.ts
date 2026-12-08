@@ -15,6 +15,7 @@ import { todoCli } from "./todos.js";
 import { hookCli, runHook } from "./context.js";
 import { captureSessions } from "./capture.js";
 import { autoCli, runAutopilotSetup } from "./autopilot.js";
+import { skillsCli } from "./skill-sync.js";
 
 const USAGE = `switchboard ${VERSION}
 
@@ -31,6 +32,9 @@ Usage:
                                            launchd job: capture sessions, re-link skills, sync Home every 10 min
   switchboard auto [--no-sync] [--json]    one autopilot pass now
   switchboard capture [--all] [--json]     capture harness sessions into memory/sessions/ now
+  switchboard skills sync [--dry-run] [--json]
+                                           two-way skill sync: import skills made or edited in a harness, link them back
+  switchboard skills status [--json]       what a skill sync would change, plus open conflict cards
   switchboard context [--cwd D] [--prompt P] [--harness H]
                                            print the auto-context a hook would inject (for checking)
   switchboard hook <harness> [--format json|text]
@@ -303,6 +307,8 @@ export async function main(argv: string[]): Promise<number> {
         return await hookCli(root, args);
       case "auto":
         return await autoCli(root, args);
+      case "skills":
+        return await skillsCli(root, args, () => new Switchboard({ root }));
       case "capture": {
         const all = bool(args, "--all");
         const json = bool(args, "--json");

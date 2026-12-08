@@ -34,6 +34,8 @@ export function planCodex(opts: SetupOptions): Plan {
     `args = [${args.map(tomlStr).join(", ")}]`,
     "startup_timeout_sec = 20",
     "tool_timeout_sec = 120",
+    // codex exec and T3 Code's Codex run with approval_policy "never", which rejects any MCP call that needs approval
+    'default_tools_approval_mode = "approve"',
     "",
     "[mcp_servers.switchboard.env]",
     `SWITCHBOARD_HOME = ${tomlStr(opts.root)}`,

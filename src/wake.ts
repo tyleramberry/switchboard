@@ -12,7 +12,7 @@
  * "wake": true, "wakeTimeoutSec": 1200}}`.
  */
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homePaths } from "./home.js";
@@ -124,6 +124,15 @@ export function recordSession(root: string, harness: string, id: string, cwd: st
   }
 }
 
+/** Harnesses report a folder as given (/tmp/x) while process.cwd() is resolved (/private/tmp/x). */
+function real(p: string): string {
+  try {
+    return realpathSync(p);
+  } catch {
+    return p;
+  }
+}
+
 /** Folder a recorded session started in, or "". */
 export function sessionCwd(root: string, harness: string, id: string): string {
   const key = harnessKey(harness);
@@ -148,8 +157,13 @@ export function resolveSession(
     if (!SESSION_ID_RE.test(id)) continue;
     return { id, cwd: sessionCwd(root, key, id) || opts.cwd };
   }
+  const cwd = real(opts.cwd);
   const here = all
-    .filter((s) => s.cwd && (opts.cwd === s.cwd || opts.cwd.startsWith(s.cwd.endsWith("/") ? s.cwd : `${s.cwd}/`)))
+    .filter((s) => {
+      if (!s.cwd) return false;
+      const sc = real(s.cwd);
+      return cwd === sc || cwd.startsWith(sc.endsWith("/") ? sc : `${sc}/`);
+    })
     .filter((s) => now - s.at <= SESSION_MATCH_MS)
     .sort((a, b) => b.at - a.at || b.cwd.length - a.cwd.length);
   return here.length ? { id: here[0].id, cwd: here[0].cwd } : null;
@@ -453,10 +467,11 @@ export interface StopInput {
  * Stop hook: turn a closing question into a card for this session (at most one open card per
  * session). Returns the card, or null when nothing was asked or auto-asking is off.
  */
-export async function autoAskFromStop(sb: Switchboard, harness: string, input: StopInput): Promise<InboxCard | null> {
+export async function autoAskFromStop(sb: Switchboard, harness: string, input: StopInput, env: NodeJS.ProcessEnv = process.env): Promise<InboxCard | null> {
   const root = sb.opts.root;
   const sid = typeof input.session_id === "string" ? input.session_id : "";
   if (!sid || !SESSION_ID_RE.test(sid) || input.stop_hook_active || !canWake(harness)) return null;
+  if (env.SWITCHBOARD_DELEGATED === "1") return null;
   if (!loadPrefs(root).autoAsk) return null;
   const ask = detectAsk(String(input.last_assistant_message ?? ""));
   if (!ask) return null;

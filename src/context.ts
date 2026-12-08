@@ -321,7 +321,7 @@ export async function runHook(root: string, harness: string, input: HookInput, o
   const sb = new Switchboard({ root });
   try {
     if (event === "Stop") {
-      if (sid) await autoAskFromStop(sb, harness, input);
+      if (sid) await autoAskFromStop(sb, harness, input, opts.env);
       if (sid && !CAPTURED_AT_SESSION_END.has(harness)) {
         const r = captureSessions(root, { sources, scrubber: await sb.scrubber(), only: { harness, id: sid }, now });
         if (r.written.length) await sb.recordAudit({ action: "session_capture", outcome: "ok", harness, target: r.written[0], summary: `turn end: ${r.written.length} note(s) written` });

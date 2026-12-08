@@ -587,7 +587,9 @@ function spawnFailure(name: string, bin: string, res: SpawnResult, hint: string)
 
 async function runExec(adapter: ExecAdapter, bin: string, prompt: string, o: RunOpts): Promise<Outcome> {
   const argv = adapter.argv(bin, prompt);
-  const res = await runChild({ bin: argv[0], args: argv.slice(1) }, { cwd: o.cwd, env: childEnv(o.env, o.root), timeoutMs: o.timeoutMs });
+  // The child's Stop hook reads this: a delegated run's closing question goes back to the delegator, not the Inbox.
+  const env = childEnv(o.env, o.root, { SWITCHBOARD_DELEGATED: "1" });
+  const res = await runChild({ bin: argv[0], args: argv.slice(1) }, { cwd: o.cwd, env, timeoutMs: o.timeoutMs });
   if (res.timedOut) return { status: "timed_out", result: res.out, error: `timed out after ${Math.round(o.timeoutMs / 1000)}s`, exitCode: res.code };
   if (res.spawnError) return { status: "failed", result: "", error: spawnFailure(adapter.name, bin, res, adapter.installHint), exitCode: null };
   if (res.code === 0) return { status: "completed", result: res.out, error: "", exitCode: 0 };

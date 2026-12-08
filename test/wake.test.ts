@@ -1,7 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -114,6 +114,10 @@ test("hooks record the active session; Stop is its own event, not SessionEnd", a
     assert.deepEqual(resolveSession(h.root, "claude", { cwd: "/nowhere", env: { CLAUDE_CODE_SESSION_ID: "cc-111" } }), { id: "cc-111", cwd: proj }, "env var wins and keeps the start folder");
     assert.deepEqual(resolveSession(h.root, "codex", { cwd: proj, env: { CLAUDE_CODE_SESSION_ID: "cc-111", CODEX_THREAD_ID: "cx-9" } }), { id: "cx-9", cwd: proj });
     assert.deepEqual(resolveSession(h.root, "hermes", { cwd: proj, env: { HERMES_SESSION_ID: "local-abc" } }), { id: "local-abc", cwd: proj });
+    const link = join(scratch, "proj-link");
+    symlinkSync(dir("proj-real"), link);
+    await runHook(h.root, "codex", { hook_event_name: "SessionStart", session_id: "cx-link", cwd: link }, { sources });
+    assert.deepEqual(resolveSession(h.root, "codex", { cwd: join(scratch, "proj-real"), env: {} }), { id: "cx-link", cwd: link }, "a symlinked start folder matches its resolved path");
   } finally {
     h.cleanup();
   }
@@ -370,7 +374,8 @@ test("Stop hook turns a closing question into one card per session, scrubbed, an
       await runHook(h.root, "claude-code", { hook_event_name: "Stop", session_id: "cc-other", cwd: proj, last_assistant_message: "All done, tests pass." }, { sources });
       await runHook(h.root, "claude-code", { hook_event_name: "Stop", session_id: "cc-loop", cwd: proj, stop_hook_active: true, last_assistant_message: "Should I push?" }, { sources });
       await runHook(h.root, "grokbot", { hook_event_name: "Stop", session_id: "gb-1", cwd: proj, last_assistant_message: "Should I push?" }, { sources });
-      assert.equal(inbox.list("open").length, 1, "no card for statements, re-entrant stops, or harnesses that cannot be resumed");
+      await runHook(h.root, "claude-code", { hook_event_name: "Stop", session_id: "cc-deleg", cwd: proj, last_assistant_message: "Want me to add tests too?" }, { sources, env: { SWITCHBOARD_DELEGATED: "1" } });
+      assert.equal(inbox.list("open").length, 1, "no card for statements, re-entrant stops, delegated runs, or harnesses that cannot be resumed");
 
       savePrefs(h.root, { autoAsk: false });
       await runHook(h.root, "codex", { hook_event_name: "stop", session_id: "cx-stop", cwd: proj, last_assistant_message: "Should I push?" }, { sources });

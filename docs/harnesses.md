@@ -44,6 +44,51 @@ Hermes turn in a temp `HERMES_HOME` was not attempted so no model spend or crede
 was needed. The cross-process handoff is proven at the MCP level instead
 (`docs/evidence/handoff.txt`).
 
+## Inbox wake: resuming the session that asked
+
+Deciding a card that carries a session (CLI `inbox decide`, the web UI, the Hermes Desktop pane,
+which posts to the UI's `/api/inbox/<id>/decide`) starts a detached `switchboard inbox wake-run
+<id>`. It runs the harness in the session's start folder with the small `childEnv` (no harness
+or credential env leaks in; `CLAUDE_CONFIG_DIR` / `CODEX_HOME` / `HERMES_HOME` pass through so
+the session is found):
+
+| Harness | Resume command | Session id the agent's shell sees |
+|---|---|---|
+| Claude Code | `claude -p <decision> --resume <id> --output-format text` (permissions from Tyler's settings, `defaultMode: auto` on the Air) | `CLAUDE_CODE_SESSION_ID` |
+| Codex | `codex exec resume --skip-git-repo-check -c 'sandbox_mode="workspace-write"' <id> <decision>` (exec defaults to read-only, which would leave the turn unable to act) | `CODEX_THREAD_ID` (also `CODEX_SESSION_ID`) |
+| Hermes | `hermes chat -Q --resume <id> -q <decision>` (banner and `session_id:` go to stderr) | `HERMES_SESSION_ID` |
+
+Verified live on the Air, 2026-12-07 (claude 2.1.316, codex-cli 0.158.0, Hermes v0.23.6),
+on throwaway sessions in temp folders:
+
+- All three continue the same session id, append to the same transcript (Claude
+  `~/.claude/projects/<folder>/<id>.jsonl`, Codex one `rollout-*-<id>.jsonl`, Hermes
+  `state.db` message count 4 → 8) and remember the earlier turns. The Codex resume wrote a
+  file in the session folder, so the work actually continues.
+- End to end through the CLI with a temp Home: a `SessionStart` hook recorded the session,
+  `inbox submit` from a subfolder tagged the card, `inbox decide` woke the real Claude
+  session and its reply landed on the card about 6 s later.
+- A one-run `claude -p --settings` `Stop` hook turned "Which database should I use? 1. SQLite
+  2. Postgres" into an auto card with those two options and the session attached; deciding it
+  resumed the session ("I'll use SQLite."). The Stop hook takes about 0.1 s.
+
+What Tyler sees when he opens the harness afterwards:
+
+- **Claude Code CLI** (`claude --resume` picker): an interactive session woken by the Inbox
+  stays listed and moves to the top ("1 second ago"), with the woken turn in its transcript.
+  A session that was *created* by `claude -p` is not listed at all (the picker hides
+  `sdk-cli` sessions), which only matters for scripted sessions.
+- **Codex**: `codex exec resume` keeps the thread's `source`/`originator` in
+  `~/.codex/state_5.sqlite` and bumps `updated_at`/`recency_at`, so a Codex Desktop thread
+  (`source = vscode`) stays a Desktop thread and moves up. Not checked in the Desktop window
+  itself; a thread already open in the window may need reopening to show the new turn.
+- **Hermes**: an interactive session (`source local`, `created_source cli`) keeps both labels
+  after `-q --resume`, and its message count and last activity update, so it stays in the
+  CLI/TUI pickers. Desktop sessions use the same `local-…` ids; not checked in the Desktop
+  window itself. Sessions *created* with `-q` are labelled `oneshot` and hidden from pickers
+  by Hermes.
+- **Claude desktop app**: not checked.
+
 ## Why Hermes gets SOUL.md and not AGENTS.md
 
 Hermes loads `AGENTS.md` only from the current working directory; `SOUL.md` in

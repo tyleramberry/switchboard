@@ -79,3 +79,18 @@ that unblocked work; all are reversible.
     matches at 1.8k and need at least two keyword hits, so a hook never floods the prompt.
     Transcript formats are not stable interfaces; every reader is defensive and an
     unreadable session is skipped, never fatal.
+
+## 2026-12-07 (native Mac app)
+
+11. **The Mac app is a SwiftUI client of `switchboard ui`, not a second backend.** Same
+    shape as the Sundae desktop app: a SwiftPM package in `desktop/` (no Xcode project), a
+    unit-tested core library and a thin SwiftUI target. It talks only to the existing UI
+    API, finding it through the 0600 `.switchboard/ui-session.json` discovery file, or
+    starting `switchboard ui --port 0` for Home and stopping it on quit. So the token,
+    Host/Origin guards, scrubbing and write-only secret values apply to it unchanged, and
+    no server code changed. Rejected: reading Home's SQLite and markdown directly from
+    Swift (a second implementation of every rule, starting with the secret scan on
+    writes), a WKWebView wrapper around the Web UI (no native feel, and it would still
+    need the token plumbing), and bundling Node inside the app (large, and it would drift
+    from the CLI the harnesses run). Manifest entry editing stays in the Web UI, which
+    already runs the doctor live; the app links to it.

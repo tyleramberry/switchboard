@@ -41,6 +41,13 @@ browser and editor, handoffs, skills library, secrets manager and harness setup.
 - Plain HTML, CSS and vanilla JS in `ui/public/`; no framework, no bundler, no new
   dependencies. Cmd+K opens a palette to jump to sections, notes and skills.
 
+## Mac app
+
+`desktop/` is a native SwiftUI app over the same API: every Web UI section as a native screen,
+plus a menu bar badge for open Inbox decisions. It attaches to a running `switchboard ui`
+through `.switchboard/ui-session.json`, or starts one for Home and stops it on quit. Build with
+`cd desktop && ./scripts/build-app.sh --open`; see `desktop/README.md`.
+
 ## Automatic memory (no agent has to remember)
 
 `switchboard setup <harness>` also installs hooks, so shared memory works whether or not the

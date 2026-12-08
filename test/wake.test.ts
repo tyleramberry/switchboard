@@ -326,6 +326,10 @@ test("detectAsk: closing questions with choices, yes/no confirmations, and what 
   const tail = detectAsk("Want me to open the PR?\nI'll wait for your call.");
   assert.deepEqual(tail?.options, ["Yes", "No"]);
 
+  const dotted = detectAsk("Which color should I write to `choice.txt`? I haven't created any files yet.\n\n1. Red\n2. Blue");
+  assert.equal(dotted?.question, "Which color should I write to choice.txt?");
+  assert.deepEqual(dotted?.options, ["Red", "Blue"]);
+
   const many = detectAsk("Which option?\n1. a1\n2. b2\n3. c3\n4. d4\n5. e5\n6. f6");
   assert.equal(many?.options.length, 4);
   assert.match(many!.options[3], /Something else/);

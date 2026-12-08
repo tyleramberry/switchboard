@@ -363,13 +363,14 @@ function itemOf(raw: string): { text: string; sub: boolean } | null {
   return m ? { text: m[1], sub: /^(?: {2,}|\t)/.test(raw) } : null;
 }
 
-function lastQuestion(line: string): string {
+/** The line's last question, and whether more sentences follow it on the same line. */
+function lastQuestion(line: string): { q: string; trailing: boolean } {
   const t = plain(line);
   const k = t.lastIndexOf("?");
-  if (k === -1 || t.length - k - 1 > 15 || /[.!?]/.test(t.slice(k + 1))) return "";
-  const qs = t.slice(0, k + 1).match(/[^.!?]*\?/g);
-  const q = qs ? qs[qs.length - 1].trim() : "";
-  return /\p{L}/u.test(q) ? q : "";
+  const rest = k === -1 ? "" : t.slice(k + 1).trim();
+  if (k === -1 || rest.length > 160) return { q: "", trailing: false };
+  const q = (t.slice(0, k + 1).split(/(?<=[.!?])\s+/).pop() ?? "").trim();
+  return { q: /\p{L}/u.test(q) ? q : "", trailing: rest.length > 15 || /[.!?]/.test(rest) };
 }
 
 function optionLabel(s: string): string {
@@ -421,8 +422,8 @@ export function detectAsk(message: string): DetectedAsk | null {
     return null;
   }
   if (i < 0) return null;
-  const question = lastQuestion(lines[i]);
-  if (!question || NOT_ASK_RE.test(question)) return null;
+  const { q: question, trailing } = lastQuestion(lines[i]);
+  if (!question || NOT_ASK_RE.test(question) || (trailing && after.length < 2)) return null;
 
   let options: string[] = [];
   let contextEnd = i;

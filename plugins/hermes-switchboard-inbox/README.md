@@ -30,10 +30,9 @@ The plugin resolves the running UI's `{ url, token }` in this order:
 
 1. `ctx.storage` value `uiSession` (`{ url, token }`) if you configured one.
 2. `.switchboard/ui-session.json` (mode `0600`, written by `switchboard ui` on start and removed on
-   close) read through a folder you grant this plugin, e.g. **Capabilities -> Plugins ->
-   Folder access** -> grant the Switchboard Home (`~/agent-home`). The plugin tries
-   `.switchboard/ui-session.json` and `agent-home/.switchboard/ui-session.json` inside each granted
-   folder.
+   close) read through a folder you grant this plugin. Hermes only grants a folder through its own
+   picker, so click **Connect Switchboard Home** in the pane (or run ⌘K -> **Connect Switchboard Home
+   folder**) and choose `~/agent-home`. Capabilities -> Plugins lists and revokes the grant afterwards.
 3. A bare `http://127.0.0.1:7337` with no token, which then shows the auth hint in the pane.
 
 Start the server with `switchboard ui` (default port `7337`; override with `--port`).

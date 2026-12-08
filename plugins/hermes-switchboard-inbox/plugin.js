@@ -91,7 +91,7 @@ function explain(e, session) {
   }
   if (msg.startsWith('401')) {
     if (session.source === 'none' && !session.folders) {
-      return 'No token yet. Grant the Switchboard Home folder (~/agent-home) under Capabilities -> Plugins -> Folder access.'
+      return 'Not connected to Switchboard yet. Click "Connect Switchboard Home" and choose your agent-home folder.'
     }
     if (session.source === 'none') return 'Switchboard UI is not running (no ui-session.json in the granted folder). Start it: switchboard ui --no-open'
     return 'The UI token is from an old launch. Restart switchboard ui; the plugin reconnects on its own.'
@@ -101,6 +101,25 @@ function explain(e, session) {
 }
 
 let lastDiscovery = 0
+
+/**
+ * Hermes grants a plugin a folder only through its own picker, opened by the plugin; Settings can
+ * list and revoke grants but not add one. Pick the Switchboard Home (~/agent-home).
+ */
+async function connectHome(ctx) {
+  if (typeof ctx.files?.requestFolder !== 'function') {
+    sdk.host.notify({ kind: 'error', message: 'Inbox: this Hermes build has no plugin folder access.' })
+    return
+  }
+  const r = await ctx.files.requestFolder()
+  if (!r || !r.ok) {
+    if (r && r.error && r.error !== 'cancelled') sdk.host.notify({ kind: 'error', message: `Inbox: ${r.message || r.error}` })
+    return
+  }
+  lastDiscovery = Date.now()
+  sessionAtom.set(await discoverSession(ctx, true))
+  await refresh(ctx)
+}
 
 async function refresh(ctx) {
   let session = sessionAtom.get()
@@ -245,6 +264,7 @@ function FocusView({ ctx }) {
       style: S.meta,
       children: [
         jsx('div', { children: `Not connected: ${status.error}` }),
+        session.source !== 'storage' ? button('Connect Switchboard Home', () => void connectHome(ctx), { textAlign: 'center' }) : null,
         jsx('div', { children: 'Retrying every 5s.' }),
       ],
     })
@@ -329,6 +349,11 @@ export default {
       id: 'open',
       area: sdk.PALETTE_AREA,
       data: { id: 'switchboard-inbox.open', label: 'Open Switchboard Inbox', keywords: ['inbox', 'switchboard', 'decisions'], run: () => sdk.host.navigate('/switchboard-inbox') },
+    })
+    ctx.register({
+      id: 'connect',
+      area: sdk.PALETTE_AREA,
+      data: { id: 'switchboard-inbox.connect', label: 'Connect Switchboard Home folder', keywords: ['inbox', 'switchboard', 'folder', 'connect'], run: () => void connectHome(ctx) },
     })
     ctx.register({ id: 'refresh', area: sdk.KEYBINDS_AREA, data: { id: 'switchboard-inbox.refresh', label: 'Refresh Switchboard Inbox', category: 'Switchboard', defaults: ['mod+alt+r'], run: () => void refresh(ctx) } })
     ctx.register({ id: 'chip', area: sdk.STATUSBAR_AREAS.right, order: 140, render: () => jsx(CountChip, {}) })

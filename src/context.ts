@@ -5,6 +5,7 @@ import { homePaths } from "./home.js";
 import { Switchboard } from "./server.js";
 import { captureSessions, CaptureSources, defaultSources, listDigests, DigestInfo, projectOf } from "./capture.js";
 import { planSkillLinks } from "./installers/common.js";
+import { cursorConfigDir, routeHook, runCursorHook } from "./cursor.js";
 
 /**
  * Auto-context: what the harness hooks inject so an agent starts with the shared Home in view
@@ -39,6 +40,11 @@ export interface HookInput {
   cwd?: string;
   prompt?: string;
   source?: string;
+  /** Cursor payload fields (Cursor has no `cwd`). */
+  cursor_version?: string;
+  conversation_id?: string;
+  workspace_roots?: string[];
+  transcript_path?: string | null;
 }
 
 const HEADER =
@@ -243,6 +249,7 @@ export function linkedSkillDirs(env: NodeJS.ProcessEnv = process.env): Record<st
   return {
     "claude-code": join(env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "skills"),
     codex: join(env.CODEX_HOME || join(homedir(), ".codex"), "skills"),
+    cursor: join(cursorConfigDir(env), "skills"),
   };
 }
 
@@ -289,7 +296,7 @@ export function healSkillLinks(root: string, skillsDir: string): { added: string
 export function normaliseEvent(name: string | undefined): HookEvent | null {
   const n = (name ?? "").replace(/[_\s-]/g, "").toLowerCase();
   if (n === "sessionstart") return "SessionStart";
-  if (n === "userpromptsubmit" || n === "prompt") return "UserPromptSubmit";
+  if (n === "userpromptsubmit" || n === "prompt" || n === "beforesubmitprompt") return "UserPromptSubmit";
   if (n === "sessionend" || n === "stop") return "SessionEnd";
   return null;
 }
@@ -386,6 +393,13 @@ export async function hookCli(root: string, args: string[]): Promise<number> {
   }
   const ei = args.indexOf("--event");
   if (ei !== -1 && args[ei + 1]) input.hook_event_name = args[ei + 1];
+  const routed = routeHook(harness, input);
+  if (!routed) return 0;
+  if (routed === "cursor") {
+    const { output } = await runCursorHook(root, input, { compat: harness !== "cursor" });
+    if (output) process.stdout.write(JSON.stringify(output));
+    return 0;
+  }
   if (!input.cwd) input.cwd = process.cwd();
   const text = await runHook(root, harness, input);
   const event = normaliseEvent(input.hook_event_name);

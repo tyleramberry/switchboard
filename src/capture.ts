@@ -8,6 +8,7 @@ import YAML from "yaml";
 import { homePaths } from "./home.js";
 import { splitFrontmatter } from "./memory.js";
 import { Scrubber, TOKEN_PATTERNS, REDACTED } from "./scrub.js";
+import { cursorCandidates } from "./capture-cursor.js";
 
 /**
  * Session capture: turns finished (or idle) harness sessions into markdown notes under
@@ -17,13 +18,14 @@ import { Scrubber, TOKEN_PATTERNS, REDACTED } from "./scrub.js";
  * session it cannot parse is simply skipped.
  */
 
-export const CAPTURE_HARNESSES = ["claude-code", "codex", "hermes"] as const;
+export const CAPTURE_HARNESSES = ["claude-code", "codex", "hermes", "cursor"] as const;
 export type CaptureHarness = (typeof CAPTURE_HARNESSES)[number];
 
 export const HARNESS_LABEL: Record<string, string> = {
   "claude-code": "Claude Code",
   codex: "Codex",
   hermes: "Hermes",
+  cursor: "Cursor",
 };
 
 export const CAPTURE_LIMITS = {
@@ -40,6 +42,8 @@ export interface CaptureSources {
   claudeDir: string;
   codexDir: string;
   hermesDir: string;
+  /** Unset: Cursor transcripts are not read. */
+  cursorDir?: string;
 }
 
 export function defaultSources(env: NodeJS.ProcessEnv = process.env): CaptureSources {
@@ -47,6 +51,7 @@ export function defaultSources(env: NodeJS.ProcessEnv = process.env): CaptureSou
     claudeDir: env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"),
     codexDir: env.CODEX_HOME || join(homedir(), ".codex"),
     hermesDir: env.HERMES_HOME || join(homedir(), ".hermes"),
+    cursorDir: env.CURSOR_CONFIG_DIR || join(homedir(), ".cursor"),
   };
 }
 
@@ -65,7 +70,7 @@ export interface ParsedSession {
   interactive: boolean;
 }
 
-interface Candidate {
+export interface Candidate {
   harness: CaptureHarness;
   id: string;
   /** Changes whenever the session does; a capture is redone only when it changes. */
@@ -81,7 +86,7 @@ const WRAPPER_TAGS = new Set([
   "runtime_info", "pull_request_linking", "attached_files", "git_status", "user_info", "rules",
   "agent_skills", "agent_transcripts", "available_skills", "local-command-stdout", "local-command-stderr",
   "command-message", "command-args", "turn_aborted", "subagent_notification", "system_notification",
-  "timestamp", "image", "collaboration_mode", "skill", "app-context", "task-notification",
+  "timestamp", "image", "collaboration_mode", "skill", "app-context", "task-notification", "image_files",
 ]);
 
 /** Scheduled or automated runs: nobody is in the conversation, so there is nothing to hand off. */
@@ -90,14 +95,14 @@ const AUTOMATED_RE = /^(This is an automated run of a scheduled task|\[SYSTEM: |
 /** The words the person actually typed, with harness-injected wrappers removed. */
 export function cleanPrompt(raw: string): string {
   let s = raw.replace(/\r\n/g, "\n");
-  const inner = /<user_(request|query)>([\s\S]*?)<\/user_\1>/.exec(s);
-  if (inner) s = inner[2];
+  const inner = /<user_request>([\s\S]*?)<\/user_request>/.exec(s) ?? /<user_query>([\s\S]*?)<\/user_query>/.exec(s);
+  if (inner) s = inner[1];
   if (/^\s*<command-name>/.test(s)) return "";
   s = s.replace(/<([A-Za-z][\w-]*)(?:\s[^>]*)?>[\s\S]*?<\/\1>/g, (whole, tag: string) =>
     WRAPPER_TAGS.has(tag.toLowerCase()) || /_orchestration_instructions$|^t3_/.test(tag) ? "" : whole,
   );
   s = s.replace(/<\/?[A-Za-z][\w-]*(?:\s[^>]*)?>/g, " ");
-  s = s.trim();
+  s = s.replace(/^(\s*\[Image\])+/, "").trim();
   if (/^# AGENTS\.md instructions/.test(s) || /^Caveat: The messages below/.test(s)) return "";
   return s;
 }
@@ -107,7 +112,7 @@ function oneLine(s: string, max: number): string {
   return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 }
 
-function textParts(content: unknown, kinds: string[]): string[] {
+export function textParts(content: unknown, kinds: string[]): string[] {
   if (typeof content === "string") return [content];
   if (!Array.isArray(content)) return [];
   const out: string[] = [];
@@ -117,7 +122,7 @@ function textParts(content: unknown, kinds: string[]): string[] {
   return out;
 }
 
-function readJsonl(file: string): any[] {
+export function readJsonl(file: string): any[] {
   const st = statSync(file);
   if (st.size > CAPTURE_LIMITS.maxFileBytes) return [];
   const out: any[] = [];
@@ -138,7 +143,7 @@ function isoOf(v: unknown): string {
   return "";
 }
 
-function pushFile(files: string[], p: unknown): void {
+export function pushFile(files: string[], p: unknown): void {
   if (typeof p !== "string" || !p.trim()) return;
   const f = p.trim();
   if (!files.includes(f)) files.push(f);
@@ -181,7 +186,8 @@ export function parseClaudeTranscript(file: string, id: string): ParsedSession |
       }
     }
   }
-  s.interactive = !/^sdk/.test(entry);
+  // `claude -p` is sdk-cli; Agent SDK apps (T3 Code sets "t3-code", others default to "sdk-ts") are people typing.
+  s.interactive = entry !== "sdk-cli";
   return s;
 }
 
@@ -485,7 +491,7 @@ export function renderDigest(s: ParsedSession, sc: Scrubber): { rel: string; tex
 // ---------------------------------------------------------------- state + run
 
 /** Bump when what gets captured, or how it renders, changes: every session is re-evaluated once. */
-const CAPTURE_RULES = 2;
+const CAPTURE_RULES = 3;
 
 interface StateEntry {
   sig: string;
@@ -560,6 +566,7 @@ export function captureSessions(root: string, opts: CaptureOptions = {}): Captur
   if (wanted.has("claude-code")) cands.push(...claudeCandidates(src.claudeDir, since));
   if (wanted.has("codex")) cands.push(...codexCandidates(src.codexDir, since));
   if (wanted.has("hermes")) cands.push(...hermesCandidates(src.hermesDir, since));
+  if (wanted.has("cursor") && src.cursorDir) cands.push(...cursorCandidates(src.cursorDir, since));
   cands.sort((a, b) => b.lastMs - a.lastMs);
   let dirty = false;
   for (const c of cands) {

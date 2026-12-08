@@ -581,7 +581,7 @@ export class UiApi {
   }
 
   harnesses() {
-    const labels: Record<string, string> = { hermes: "Hermes", "claude-code": "Claude Code", codex: "Codex", grokbot: "Grokbot" };
+    const labels: Record<string, string> = { hermes: "Hermes", "claude-code": "Claude Code", codex: "Codex", grokbot: "Grokbot", cursor: "Cursor" };
     return Object.keys(HARNESSES).map((id) => {
       try {
         const p = this.plan(id);

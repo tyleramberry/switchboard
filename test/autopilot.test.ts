@@ -291,7 +291,10 @@ test("switchboard hook prints Claude/Codex hook JSON on stdout", () => {
     const cli = join(process.cwd(), "dist", "src", "cli.js");
     const r = spawnSync(process.execPath, [cli, "hook", "claude-code"], {
       input: JSON.stringify({ hook_event_name: "UserPromptSubmit", session_id: "x1", prompt: "When does Sundae Planner launch?" }),
-      env: { ...process.env, SWITCHBOARD_HOME: s.root, CLAUDE_CONFIG_DIR: s.sources.claudeDir, CODEX_HOME: s.sources.codexDir, HERMES_HOME: s.sources.hermesDir },
+      env: {
+        ...process.env, SWITCHBOARD_HOME: s.root, CLAUDE_CONFIG_DIR: s.sources.claudeDir, CODEX_HOME: s.sources.codexDir, HERMES_HOME: s.sources.hermesDir,
+        CURSOR_CONFIG_DIR: join(s.base, "cursor"),
+      },
       encoding: "utf8",
     });
     assert.equal(r.status, 0, r.stderr);

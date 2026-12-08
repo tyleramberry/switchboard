@@ -240,7 +240,40 @@ const SCHEMA = `
   );
   CREATE INDEX IF NOT EXISTS idx_mysi_outputs_run ON outputs(run_id);
   CREATE INDEX IF NOT EXISTS idx_mysi_ratings_run ON ratings(run_id);
+  CREATE TABLE IF NOT EXISTS inbox_links (
+    card_id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    task_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open',
+    created_at TEXT NOT NULL,
+    settled_at TEXT,
+    note TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_mysi_links_status ON inbox_links(status, run_id);
+  CREATE TABLE IF NOT EXISTS inbox_runs (
+    run_id TEXT PRIMARY KEY,
+    published_at TEXT NOT NULL,
+    ranked_at TEXT,
+    memory_path TEXT
+  );
 `;
+
+/** open: waiting on Tyler; recorded: rating stored; unreadable: re-asked on a new card; missing: card gone; error: rating refused. */
+export type InboxLinkStatus = "open" | "recorded" | "unreadable" | "missing" | "error";
+
+export interface MysiInboxLink {
+  cardId: string;
+  runId: string;
+  taskId: string;
+  status: InboxLinkStatus;
+  createdAt: string;
+  settledAt: string | null;
+  note: string | null;
+}
+
+function rowToLink(r: any): MysiInboxLink {
+  return { cardId: r.card_id, runId: r.run_id, taskId: r.task_id, status: r.status, createdAt: r.created_at, settledAt: r.settled_at ?? null, note: r.note ?? null };
+}
 
 function rowToSuite(r: any): MysiSuite {
   return {
@@ -417,6 +450,41 @@ export class MysiStore {
 
   ratingsForRun(runId: string): MysiRating[] {
     return (this.db.prepare("SELECT * FROM ratings WHERE run_id = ? ORDER BY rowid ASC").all(runId) as any[]).map(rowToRating);
+  }
+
+  // ----- Inbox rating cards: card id -> (run, task), so decided cards become ratings -----
+
+  linkCard(cardId: string, runId: string, taskId: string): void {
+    this.db.prepare("INSERT INTO inbox_links(card_id,run_id,task_id,status,created_at) VALUES (?,?,?,'open',?)").run(cardId, runId, taskId, this.iso());
+    this.db.prepare("INSERT OR IGNORE INTO inbox_runs(run_id,published_at) VALUES (?,?)").run(runId, this.iso());
+  }
+
+  inboxLinks(filter: { status?: InboxLinkStatus; runId?: string } = {}): MysiInboxLink[] {
+    const where: string[] = [];
+    const args: string[] = [];
+    if (filter.status) {
+      where.push("status = ?");
+      args.push(filter.status);
+    }
+    if (filter.runId) {
+      where.push("run_id = ?");
+      args.push(filter.runId);
+    }
+    const sql = `SELECT * FROM inbox_links${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY created_at ASC, rowid ASC`;
+    return (this.db.prepare(sql).all(...args) as any[]).map(rowToLink);
+  }
+
+  settleLink(cardId: string, status: Exclude<InboxLinkStatus, "open">, note: string | null = null): void {
+    this.db.prepare("UPDATE inbox_links SET status = ?, settled_at = ?, note = ? WHERE card_id = ?").run(status, this.iso(), note, cardId);
+  }
+
+  /** Published runs whose final ranking has not been written yet. */
+  unrankedInboxRuns(): string[] {
+    return (this.db.prepare("SELECT run_id FROM inbox_runs WHERE ranked_at IS NULL ORDER BY published_at ASC").all() as any[]).map((r) => String(r.run_id));
+  }
+
+  markInboxRunRanked(runId: string, memoryPath: string | null): void {
+    this.db.prepare("UPDATE inbox_runs SET ranked_at = ?, memory_path = ? WHERE run_id = ?").run(this.iso(), memoryPath, runId);
   }
 
   /**
@@ -619,7 +687,11 @@ export class MysiRunner {
   private async callModel(mode: "openrouter" | "nous", model: string, prompt: string, timeoutMs: number): Promise<{ text: string; cost: number }> {
     const secretName = this.opts.keySecret?.[mode] ?? DEFAULT_KEY_SECRET[mode];
     const key = this.opts.keyFor ? await this.opts.keyFor(secretName) : null;
-    if (!key) throw new MysiError(`no API key available for ${mode} (add ${secretName} to the secrets manifest)`);
+    if (!key) {
+      throw new MysiError(
+        `no API key available for ${mode} (add ${secretName} to the secrets manifest: \`switchboard mysi setup\`, then \`switchboard secret set ${secretName}\`)`,
+      );
+    }
     const url = this.opts.baseUrl?.[mode] ?? DEFAULT_BASE_URL[mode];
     const fetchImpl = this.opts.fetchImpl ?? fetch;
     const res = await fetchImpl(url, {
@@ -644,7 +716,7 @@ export class MysiRunner {
 }
 
 // ---------------------------------------------------------------------------
-// CLI: switchboard mysi <suite-create|suite-list|run|show|rate|rank> [--json]
+// CLI: switchboard mysi <setup|suite-create|suite-list|run|show|rate|rank|sweep> [--json]
 // ---------------------------------------------------------------------------
 
 function cliFlag(args: string[], name: string): string | undefined {
@@ -727,17 +799,62 @@ export async function mysiCli(root: string, args: string[]): Promise<number> {
         out({ suites }, suites.length ? suites.map((s) => `${s.id}  ${s.name}  (${s.tasks.length} task(s), ${s.models.length} model(s))`).join("\n") : "no suites");
         return 0;
       }
+      case "setup": {
+        const { mysiSetup, MYSI_KEY_PROVIDERS } = await import("./mysi-setup.js");
+        const p = cliFlag(args, "--provider") ?? "openrouter";
+        if (p !== "all" && !(p in MYSI_KEY_PROVIDERS)) throw new UsageError("--provider must be openrouter, nous or all");
+        const r = mysiSetup(root, { providers: p === "all" ? ["openrouter", "nous"] : [p as "openrouter" | "nous"] });
+        const m = sb.manifest();
+        const unset: string[] = [];
+        for (const name of [...r.added, ...r.existing]) {
+          const spec = m.secrets.find((s) => s.name === name)!;
+          const present = await sb.storeFor(spec).has({ name: spec.name, service: spec.service, account: spec.account }).catch(() => false);
+          if (!present) unset.push(name);
+        }
+        const errors = r.findings.filter((f) => f.severity === "error").length;
+        const warnings = r.findings.filter((f) => f.severity === "warning").length;
+        const next = unset.map((n) => `switchboard secret set ${n}`);
+        const lines = [
+          `manifest: ${r.manifest}`,
+          ...r.added.map((n) => `  added    ${n}`),
+          ...r.existing.map((n) => `  exists   ${n} (left as is)`),
+          `doctor: ${errors} error(s), ${warnings} warning(s)${errors ? "; run `switchboard doctor`" : ""}`,
+          r.pinned ? `pinned: sha256 ${r.pinned}${r.wasUnpinned ? " (the manifest was not pinned before; review it in Home's git diff)" : ""}` : "pin: unchanged",
+          next.length ? `Next step: ${next.join("  then  ")}   (reads the key from stdin)` : "Keys are set. Try: switchboard mysi run <suiteId> --mode openrouter --inbox",
+        ];
+        out({ ...r, next }, lines.join("\n"));
+        return errors ? 1 : 0;
+      }
+      case "sweep": {
+        const { sweepLine } = await import("./mysi-inbox.js");
+        const r = await sb.mysiSweepInbox({ runId: cliFlag(args, "--run") });
+        out(r, sweepLine(r));
+        return 0;
+      }
       case "run": {
         const suiteId = positional(args, "run");
         const mode = (cliFlag(args, "--mode") ?? "mock") as RunMode;
         const saveMemory = cliBool(args, "--save-memory");
+        if (cliBool(args, "--inbox")) {
+          if (saveMemory) throw new UsageError("--inbox saves the ranking note itself once every card is decided; drop --save-memory");
+          const { run, inbox, errors } = await sb.mysiRunToInbox(suiteId, { mode });
+          const lines = [`${run.id}  ${run.status}  (${run.mode})`, ...errors.map((e) => `    error: ${e}`)];
+          for (const c of inbox?.cards ?? []) lines.push(`    card ${c.cardId}  task ${c.taskId}  (${c.labels.join(", ")})`);
+          for (const s of inbox?.skipped ?? []) lines.push(`    skipped task ${s.taskId}: ${s.reason}`);
+          if (inbox?.cards.length) lines.push("Rate them in the Inbox (switchboard ui). Ratings are collected automatically; the ranking lands in memory/ when all are decided.");
+          out({ run, cards: inbox?.cards ?? [], skipped: inbox?.skipped ?? [], errors }, lines.join("\n"));
+          return run.status === "failed" ? 1 : 0;
+        }
         const run = await sb.mysiRun(suiteId, { mode });
         const extra = saveMemory ? { memoryPath: (await sb.mysiRank(run.id, { saveMemory: true })).memoryPath } : {};
         out({ run, ...extra }, `${run.id}  ${run.status}  (${run.mode})${extra.memoryPath ? `\n    note: memory/${extra.memoryPath}` : ""}`);
         return 0;
       }
       case "show": {
-        const view = sb.mysiShow(positional(args, "show"));
+        const runId = positional(args, "show");
+        sb.mysi.getRun(runId);
+        await sb.mysiSweepInbox({ runId });
+        const view = sb.mysiShow(runId);
         out(view, showHuman(view));
         return 0;
       }
@@ -753,7 +870,7 @@ export async function mysiCli(root: string, args: string[]): Promise<number> {
       }
       case "rank": {
         const runId = positional(args, "rank");
-        const r = await sb.mysiRank(runId, { saveMemory: cliBool(args, "--save-memory") });
+        const r = await sb.mysiRankAfterSweep(runId, { saveMemory: cliBool(args, "--save-memory") });
         out(r, `${rankHuman(r)}${r.memoryPath ? `\n    note: memory/${r.memoryPath}` : ""}`);
         return 0;
       }

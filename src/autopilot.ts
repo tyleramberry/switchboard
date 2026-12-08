@@ -12,7 +12,8 @@ import { unifiedDiff, readOrNull } from "./installers/common.js";
 
 /**
  * Autopilot: the background pass that keeps Home current without anyone asking.
- * Every run captures idle sessions from every harness, re-links new shared skills, and syncs
+ * Every run captures idle sessions from every harness, re-links new shared skills, records
+ * decided MySI rating cards from the Inbox, and syncs
  * Home with its git remote (when one is configured). launchd runs it every 10 minutes.
  */
 
@@ -25,11 +26,13 @@ export interface AutopilotResult {
   removed: string[];
   skills: Record<string, string[]>;
   sync: { ran: boolean; ok: boolean; pushed: boolean; detail?: string };
+  /** MySI Inbox cards turned into ratings, and runs ranked into memory/ this pass. */
+  mysi: { recorded: number; ranked: string[]; error?: string };
 }
 
 export async function autopilotRun(root: string, opts: { sync?: boolean; env?: NodeJS.ProcessEnv } = {}): Promise<AutopilotResult> {
   const sb = new Switchboard({ root });
-  const res: AutopilotResult = { captured: [], removed: [], skills: {}, sync: { ran: false, ok: true, pushed: false } };
+  const res: AutopilotResult = { captured: [], removed: [], skills: {}, sync: { ran: false, ok: true, pushed: false }, mysi: { recorded: 0, ranked: [] } };
   try {
     const cap = captureSessions(root, { sources: defaultSources(opts.env), scrubber: await sb.scrubber(), minIdleMs: AUTOPILOT_IDLE_MS });
     res.captured = cap.written;
@@ -40,6 +43,12 @@ export async function autopilotRun(root: string, opts: { sync?: boolean; env?: N
     }
     if (cap.written.length) {
       await sb.recordAudit({ action: "session_capture", outcome: "ok", harness: "autopilot", summary: `${cap.written.length} session note(s) captured` });
+    }
+    try {
+      const swept = await sb.mysiSweepInbox();
+      res.mysi = { recorded: swept.recorded.length, ranked: swept.ranked.map((r) => r.memoryPath ?? r.runId) };
+    } catch (e) {
+      res.mysi.error = (e as Error).message.slice(0, 300);
     }
   } finally {
     sb.close();
@@ -56,7 +65,8 @@ function logLine(root: string, r: AutopilotResult): void {
   mkdirSync(dirname(p), { recursive: true });
   const skills = Object.entries(r.skills).map(([h, s]) => `${h}:${s.join(",")}`).join(" ");
   const sync = r.sync.ran ? `sync ${r.sync.ok ? "ok" : `FAILED (${r.sync.detail ?? "see switchboard sync status"})`}${r.sync.pushed ? " pushed" : ""}` : "sync off";
-  appendFileSync(p, `${new Date().toISOString()} captured ${r.captured.length}, removed ${r.removed.length}${skills ? `, skills ${skills}` : ""}, ${sync}\n`);
+  const mysi = r.mysi.error ? `, mysi FAILED (${r.mysi.error})` : r.mysi.recorded || r.mysi.ranked.length ? `, mysi ${r.mysi.recorded} rated${r.mysi.ranked.length ? ` ranked ${r.mysi.ranked.join(",")}` : ""}` : "";
+  appendFileSync(p, `${new Date().toISOString()} captured ${r.captured.length}, removed ${r.removed.length}${skills ? `, skills ${skills}` : ""}${mysi}, ${sync}\n`);
 }
 
 // ---------------------------------------------------------------- launchd
@@ -149,6 +159,9 @@ export async function autoCli(root: string, args: string[]): Promise<number> {
   else {
     console.log(`captured ${r.captured.length} session note(s)${r.captured.length ? `:\n  ${r.captured.join("\n  ")}` : ""}`);
     for (const [h, s] of Object.entries(r.skills)) console.log(`skills ${h}: ${s.join(", ")}`);
+    if (r.mysi.recorded || r.mysi.ranked.length || r.mysi.error) {
+      console.log(r.mysi.error ? `mysi: failed: ${r.mysi.error}` : `mysi: ${r.mysi.recorded} rating(s) recorded${r.mysi.ranked.length ? `, ranked: ${r.mysi.ranked.join(", ")}` : ""}`);
+    }
     console.log(r.sync.ran ? `sync: ${r.sync.ok ? "ok" : `failed: ${r.sync.detail ?? ""}`}${r.sync.pushed ? " (pushed)" : ""}` : "sync: not run (no git remote, or --no-sync)");
   }
   return r.sync.ran && !r.sync.ok ? 1 : 0;

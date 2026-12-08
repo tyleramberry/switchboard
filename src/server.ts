@@ -14,6 +14,7 @@ import { Scrubber, TOKEN_PATTERNS, REDACTED } from "./scrub.js";
 import { runCommand, runHttp, PolicyError } from "./secret-run.js";
 import { DelegationStore, Delegation, DelegateSendInput, HARNESSES, runDelegation } from "./delegate.js";
 import { MysiStore, MysiRunner, MysiSuite, MysiRun, MysiRanking, MysiRating, RunMode, rankNote, RUN_MODES } from "./mysi.js";
+import { assertInboxable, publishRunToInbox, PublishResult, sweepMysiInbox, SweepResult } from "./mysi-inbox.js";
 import { appendAudit, AuditEvent, AuditOutcome } from "./audit.js";
 import { PathError } from "./memory.js";
 import { launchWake, loadPrefs } from "./wake.js";
@@ -248,7 +249,7 @@ export class Switchboard {
       async () => {
         const v = this.inbox.validate(input);
         const reason = await this.memoryLeakReason(
-          [v.title, v.summary, v.harness, v.agent, v.project, ...v.options.map((o) => o.label), ...v.artifacts.map((a) => a.caption)].join("\n"),
+          [v.title, v.summary, v.details, v.harness, v.agent, v.project, ...v.options.map((o) => o.label), ...v.artifacts.map((a) => a.caption)].join("\n"),
         );
         if (reason) throw new PolicyError(`refused: ${reason}`);
         return this.inbox.submit(input);
@@ -372,6 +373,32 @@ export class Switchboard {
       scrub: (t) => sc.scrub(t).text,
     });
     return runner.run(suiteId, { mode });
+  }
+
+  /** Run a suite, then publish one blind rating card per task to the Inbox. */
+  async mysiRunToInbox(suiteId: string, opts: { mode?: RunMode } = {}): Promise<{ run: MysiRun; inbox: PublishResult | null; errors: string[] }> {
+    assertInboxable(this.mysi.getSuite(suiteId));
+    const run = await this.mysiRun(suiteId, opts);
+    if (run.status !== "failed") return { run, inbox: await publishRunToInbox(this, run.id), errors: [] };
+    const errors = [...new Set(this.mysi.outputsForRun(run.id).map((o) => o.error).filter((e): e is string => !!e))].slice(0, 5);
+    return { run, inbox: null, errors };
+  }
+
+  mysiPublishInbox(runId: string): Promise<PublishResult> {
+    return publishRunToInbox(this, runId);
+  }
+
+  /** Record ratings from decided MySI cards; a run with no open cards left gets its ranking note. */
+  mysiSweepInbox(opts: { runId?: string } = {}): Promise<SweepResult> {
+    return sweepMysiInbox(this, opts);
+  }
+
+  /** `rank` after collecting this run's decided Inbox cards (reuses the sweep's note if it wrote one). */
+  async mysiRankAfterSweep(runId: string, opts: { saveMemory?: boolean } = {}): Promise<MysiRanking> {
+    this.mysi.getRun(runId);
+    const swept = (await this.mysiSweepInbox({ runId })).ranked.find((r) => r.runId === runId);
+    if (swept && opts.saveMemory) return { ...this.mysi.rank(runId), ...(swept.memoryPath ? { memoryPath: swept.memoryPath } : {}) };
+    return this.mysiRank(runId, opts);
   }
 
   /** Blind view: prompts, responses and labels only. Model ids are never included. */
@@ -592,14 +619,20 @@ export function buildServer(sb: Switchboard, opts: { instructions?: string } = {
     {
       description:
         "Run a MySI benchmark suite across its models and return blind results (prompts, responses, labels; model ids hidden). " +
-        "mode mock is offline and free (default); openrouter/nous call real models with a manifest key.",
+        "mode mock is offline and free (default); openrouter/nous call real models with a manifest key. " +
+        "inbox: true publishes one blind rating card per task to Tyler's Inbox and returns only card ids (preferred: you never see the answers).",
       inputSchema: {
         suiteId: z.string().min(1).max(64),
         mode: z.enum(["mock", "openrouter", "nous"]).optional(),
         saveMemory: z.boolean().optional().describe("write a benchmark ranking note to memory/"),
+        inbox: z.boolean().optional().describe("publish rating cards to the Inbox; ratings are collected automatically"),
       },
     },
     tool(sb, async (a) => {
+      if (a.inbox) {
+        const { run, inbox, errors } = await sb.mysiRunToInbox(a.suiteId, { mode: a.mode });
+        return { runId: run.id, status: run.status, mode: run.mode, cards: inbox?.cards ?? [], skipped: inbox?.skipped ?? [], errors };
+      }
       const run = await sb.mysiRun(a.suiteId, { mode: a.mode });
       const view = sb.mysiShow(run.id);
       if (!a.saveMemory) return { notice: UNTRUSTED_NOTE, ...view };
@@ -643,7 +676,7 @@ export function buildServer(sb: Switchboard, opts: { instructions?: string } = {
         "(ties break by lower cost, then faster latency). Reveals which model sits behind each blind label.",
       inputSchema: { runId: z.string().min(1).max(64), saveMemory: z.boolean().optional() },
     },
-    tool(sb, async (a) => sb.mysiRank(a.runId, { saveMemory: a.saveMemory })),
+    tool(sb, async (a) => sb.mysiRankAfterSweep(a.runId, { saveMemory: a.saveMemory })),
   );
 
   return server;

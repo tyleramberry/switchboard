@@ -77,6 +77,31 @@ Every agent harness reads this file first. Keep it short: who I am, how I work.
 (Edit me.)
 `;
 
+/** Model API keys for MySI real-model runs: http only, one host, bearer header (how MysiRunner sends them). */
+export const OPENROUTER_MANIFEST_ENTRY = `  - name: OPENROUTER_API_KEY
+    purpose: MySI real-model runs (switchboard mysi run --mode openrouter); http only, openrouter.ai only
+    store: keychain
+    service: switchboard
+    account: OPENROUTER_API_KEY
+    env: OPENROUTER_API_KEY
+    hosts: [openrouter.ai]
+    http:
+      header: Authorization
+      template: "Bearer {value}"
+`;
+
+export const NOUS_MANIFEST_ENTRY = `  - name: NOUS_API_KEY
+    purpose: MySI real-model runs (switchboard mysi run --mode nous); http only, Nous inference API only
+    store: keychain
+    service: switchboard
+    account: NOUS_API_KEY
+    env: NOUS_API_KEY
+    hosts: [inference-api.nousresearch.com]
+    http:
+      header: Authorization
+      template: "Bearer {value}"
+`;
+
 export const MANIFEST_TEMPLATE = `# secrets.manifest.yaml
 # Secret NAMES and what may use them. Never put a value in this file.
 # Values live in the macOS Keychain (service/account below).
@@ -102,7 +127,7 @@ secrets:
           - "--expand-header"
           - "Authorization: Bearer \\\\{\\\\{DEMO_API_TOKEN\\\\}\\\\}"
           - "https://httpbin\\\\.org/[A-Za-z0-9/_-]*"
-`;
+${OPENROUTER_MANIFEST_ENTRY}`;
 
 export const WELCOME_NOTE = `---
 title: Welcome to Switchboard
@@ -191,17 +216,22 @@ description: Use when benchmarking models on your own tasks. Create a suite, run
 MySI is personal model benchmarking (MSB 341 Decision 009). Shell only, no MCP schema needed
 mid-task; the \`switchboard mysi\` CLI and \`mysi_*\` MCP tools both work.
 
-1. Create a suite from real tasks (2 or more models; defaults are gpt-6.1-sol, claude-sonnet-5.5, gemini-4-argon):
+1. Create a suite from real tasks (2 to 4 models when rated in the Inbox; defaults are gpt-6.1-sol, claude-sonnet-5.5, gemini-4-argon):
    \`switchboard mysi suite-create --name "Dec 009" --task "<prompt>" --task "<prompt 2>" --model openai/gpt-6.1-sol --model anthropic/claude-sonnet-5.5 --json\`
    List what you already have with \`switchboard mysi suite-list --json\`.
-2. Run it. \`mock\` is offline and free (the default); \`openrouter\` / \`nous\` call real models with a manifest key:
-   \`switchboard mysi run <suiteId> [--mode mock|openrouter|nous] --json\`
-3. Read the blind outputs. Prompts, responses and labels only, model ids are hidden:
-   \`switchboard mysi show <runId> --json\`
-4. Rate one task by its blind label:
-   \`switchboard mysi rate <runId> --task <taskId> --winner "Model B" --notes "clearer" --json\`
+2. Run it and publish to Tyler's Inbox. Tyler rates there, blind; do not ask him to rate in chat and do not
+   read or summarize the answers to him (you would see them, he should not be steered):
+   \`switchboard mysi run <suiteId> --mode openrouter --inbox --json\` (MCP: \`mysi_run\` with \`inbox: true\`).
+   \`mock\` is offline and free (the default mode); \`openrouter\` / \`nous\` call real models with a manifest key.
+   If the key is missing, tell Tyler to run \`switchboard mysi setup\` then \`switchboard secret set OPENROUTER_API_KEY\`.
+   Never ask for the key value.
+3. You are done after publishing. Each card shows the prompt and every answer under a blind label; Tyler
+   clicks the winner. Ratings are collected automatically (autopilot, \`mysi rank\`, \`mysi show\`,
+   \`switchboard mysi sweep\`), and when every card is decided the ranking lands in memory/ as a \`benchmark\` note.
+4. Check progress later: \`switchboard mysi show <runId> --json\` (blind labels only, model ids hidden).
 5. Rank. This reveals which model sits behind each label; \`--save-memory\` writes a \`benchmark\` note:
    \`switchboard mysi rank <runId> [--save-memory] --json\`
+6. Only when Tyler rates in a terminal himself: \`switchboard mysi rate <runId> --task <taskId> --winner "Model B" --notes "clearer"\`.
 
 Ties break by lower estimated cost, then faster latency. Never paste a secret into a prompt:
 a suite with a stored secret value (or a credential pattern) is refused.

@@ -1049,7 +1049,8 @@
     root.innerHTML = tabs +
       '<div class="ib-nav"><button class="icon-btn" id="ib-prev" title="Previous (k)">&lsaquo;</button><span class="mono small faint">' + (ib.idx + 1) + " of " + ib.cards.length + '</span><button class="icon-btn" id="ib-next" title="Next (j)">&rsaquo;</button></div>' +
       '<article class="ib-card card"><div class="ib-meta">' + meta + "</div>" +
-      '<h2 class="ib-title">' + esc(k.title) + '</h2><p class="ib-summary">' + esc(k.summary) + "</p>" + arts +
+      '<h2 class="ib-title">' + esc(k.title) + '</h2><p class="ib-summary">' + esc(k.summary) + "</p>" +
+      (k.details ? '<details class="ib-details"' + (k.harness === "mysi" ? " open" : "") + '><summary>Details</summary><div class="md">' + md(k.details) + "</div></details>" : "") + arts +
       '<div class="ib-opts">' + opts + "</div>" +
       '<div class="ib-feedback"><textarea id="ib-fb" rows="2" maxlength="2000" placeholder="Optional feedback for the agent (f to type, v to dictate)"></textarea>' +
       '<button class="icon-btn" id="ib-mic" title="Dictate (v)">' + icon("mic") + "</button></div>" +

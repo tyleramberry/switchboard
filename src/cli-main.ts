@@ -46,7 +46,7 @@ Usage:
   switchboard inbox <command> [--json]     agent decision inbox (CLI only, no MCP tools)
       submit --title T --summary S --option A --option B [--option ...] --harness H
              [--agent A] [--project P] [--priority p0|p1|p2|p3] [--blocks N]
-             [--artifact /abs/shot.png:caption]
+             [--artifact /abs/shot.png:caption] [--details "long markdown, up to 20000 chars"]
              [--session ID [--cwd D] | --no-session]   (default: the calling harness session)
       list [--view open|snoozed|resolved] [--harness H]
       status <id>
@@ -67,10 +67,13 @@ Usage:
       suite-create --name N --task "prompt" [--task "prompt" ...] [--model M ...]
                    [--description D] [--rubric R]
       suite-list
-      run <suiteId> [--mode mock|openrouter|nous] [--save-memory]
+      setup [--provider openrouter|nous|all]  add the model-key entry to the manifest, doctor, re-pin
+      run <suiteId> [--mode mock|openrouter|nous] [--save-memory | --inbox]
+                   --inbox: one blind rating card per task in the Inbox (max 4 models)
       show <runId>                          blind labels only; model ids are hidden
       rate <runId> --task <taskId> --winner "Model A" [--notes "why"]
       rank <runId> [--save-memory]
+      sweep [--run <runId>]                 record decided Inbox cards as ratings (autopilot does this too)
   switchboard todo <command> [--json]      personal + agent to-do list (CLI only, no MCP tools)
       add --title T [--desc D] [--project P] [--section S] [--owner personal|agent]
              [--assignee A] [--priority p0|p1|p2|p3] [--due YYYY-MM-DD]
@@ -143,6 +146,7 @@ async function inbox(root: string, args: string[]): Promise<number> {
         const c = await sb.inboxSubmit({
           title: flag(args, "--title") ?? "",
           summary: flag(args, "--summary") ?? "",
+          details: flag(args, "--details"),
           options: multi(args, "--option"),
           harness,
           agent: flag(args, "--agent"),

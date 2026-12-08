@@ -8,7 +8,8 @@
  *
  *   - a status-bar chip with the open-decision count,
  *   - a dockable pane (right) and a full page (/switchboard-inbox) with a single-card focus
- *     view: title, summary, option buttons, custom feedback, "Save as rule", snooze,
+ *     view: title, summary, collapsible details (plain text), option buttons, custom feedback,
+ *     "Save as rule", snooze,
  *   - keyboard shortcuts 1-4 (pick option), s (snooze 2h), r (refresh),
  *   - an optional embed of the Switchboard UI's own `/inbox?embed=1` view (toggle in the pane).
  *
@@ -173,6 +174,8 @@ const S = {
   title: { fontWeight: 600, lineHeight: 1.25 },
   meta: { color: 'var(--ui-text-tertiary)', fontSize: '11px' },
   summary: { color: 'var(--ui-text-secondary)', whiteSpace: 'pre-wrap' },
+  details: { border: '1px solid var(--ui-stroke-secondary)', borderRadius: '6px', padding: '4px 8px' },
+  detailsBody: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: '50vh', overflow: 'auto', fontSize: '12px', marginTop: '4px' },
   btn: {
     textAlign: 'left',
     border: '1px solid var(--ui-stroke-secondary)',
@@ -277,6 +280,13 @@ function FocusView({ ctx }) {
         jsx('div', { style: S.title, children: card.title }),
         jsx('div', { style: S.meta, children: `${card.priority} · blocks ${card.blockingCount} · ${card.harness}${card.agent ? '/' + card.agent : ''}${card.project ? ' · ' + card.project : ''}` }),
         jsx('div', { style: S.summary, children: card.summary }),
+        card.details
+          ? jsxs('details', {
+              style: S.details,
+              open: card.harness === 'mysi',
+              children: [jsx('summary', { style: { cursor: 'pointer' }, children: 'Details' }), jsx('div', { style: S.detailsBody, children: card.details })],
+            })
+          : null,
         jsxs('div', {
           style: { display: 'flex', flexDirection: 'column', gap: '6px' },
           children: card.options.map((opt, n) =>

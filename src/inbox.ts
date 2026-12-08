@@ -27,6 +27,7 @@ export type InboxView = "open" | "snoozed" | "resolved";
 export const LIMITS = {
   title: 100,
   summary: 600,
+  details: 20_000,
   option: 80,
   minOptions: 2,
   maxOptions: 4,
@@ -54,6 +55,8 @@ export interface InboxCard {
   id: string;
   title: string;
   summary: string;
+  /** Optional long markdown body (empty when absent). Rendered as escaped text, never raw HTML. */
+  details: string;
   harness: string;
   agent: string;
   project: string;
@@ -94,6 +97,7 @@ export interface CardWake {
 export interface SubmitInput {
   title: string;
   summary: string;
+  details?: string;
   options: string[];
   harness: string;
   agent?: string;
@@ -187,6 +191,7 @@ function rowToCard(r: any): InboxCard {
     id: r.id,
     title: r.title,
     summary: r.summary,
+    details: r.details ?? "",
     harness: r.harness,
     agent: r.agent,
     project: r.project,
@@ -265,6 +270,7 @@ export class InboxStore {
       }
     }
     this.db.exec("CREATE INDEX IF NOT EXISTS idx_inbox_session ON inbox_cards(session_id, status)");
+    if (!cols.has("details")) this.db.exec("ALTER TABLE inbox_cards ADD COLUMN details TEXT NOT NULL DEFAULT ''");
   }
 
   close(): void {
@@ -291,6 +297,7 @@ export class InboxStore {
   validate(input: SubmitInput) {
     const title = text(input?.title, "title", LIMITS.title);
     const summary = text(input?.summary, "summary", LIMITS.summary);
+    const details = text(input?.details, "details", LIMITS.details, false);
     const rawOptions = Array.isArray(input?.options) ? input.options : [];
     if (rawOptions.length < LIMITS.minOptions || rawOptions.length > LIMITS.maxOptions) {
       throw new InboxError(`a card needs ${LIMITS.minOptions} to ${LIMITS.maxOptions} options (got ${rawOptions.length})`);
@@ -327,7 +334,7 @@ export class InboxStore {
     if (cwd && (!isAbsolute(cwd) || /[\r\n]/.test(cwd))) throw new InboxError("cwd must be an absolute path");
     if (cwd && !sessionId) throw new InboxError("cwd needs a session");
     const origin = input?.origin === "auto" ? "auto" : "agent";
-    return { title, summary, options, harness, agent, project, priority: priority as Priority, blockingCount, artifacts, sessionId, cwd, origin };
+    return { title, summary, options, harness, agent, project, priority: priority as Priority, blockingCount, artifacts, sessionId, cwd, origin, details };
   }
 
   submit(input: SubmitInput): InboxCard {
@@ -341,12 +348,12 @@ export class InboxStore {
     try {
       this.db
         .prepare(
-          `INSERT INTO inbox_cards(id,title,summary,harness,agent,project,priority,blocking_count,status,options_json,artifacts_json,created_at)
-           VALUES (?,?,?,?,?,?,?,?,'open',?,?,?)`,
+          `INSERT INTO inbox_cards(id,title,summary,harness,agent,project,priority,blocking_count,status,options_json,artifacts_json,created_at,details)
+           VALUES (?,?,?,?,?,?,?,?,'open',?,?,?,?)`,
         )
         .run(
           id, v.title, v.summary, v.harness, v.agent, v.project, v.priority, v.blockingCount,
-          JSON.stringify(v.options), JSON.stringify(v.artifacts.map(({ file, caption }) => ({ file, caption }))), this.iso(),
+          JSON.stringify(v.options), JSON.stringify(v.artifacts.map(({ file, caption }) => ({ file, caption }))), this.iso(), v.details,
         );
     } catch (e) {
       rmSync(dir, { recursive: true, force: true });

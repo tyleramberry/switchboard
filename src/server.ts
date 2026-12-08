@@ -16,6 +16,7 @@ import { DelegationStore, Delegation, DelegateSendInput, HARNESSES, runDelegatio
 import { MysiStore, MysiRunner, MysiSuite, MysiRun, MysiRanking, MysiRating, RunMode, rankNote, RUN_MODES } from "./mysi.js";
 import { appendAudit, AuditEvent, AuditOutcome } from "./audit.js";
 import { PathError } from "./memory.js";
+import { launchWake, loadPrefs } from "./wake.js";
 
 export const VERSION = "0.1.0";
 
@@ -270,7 +271,7 @@ export class Switchboard {
     } catch {
       harness = undefined;
     }
-    return this.tryAudit(
+    const r = await this.tryAudit(
       "inbox_decide",
       harness,
       id,
@@ -291,6 +292,8 @@ export class Switchboard {
         return { card: resolved, rule };
       },
     );
+    if (r.card.session && loadPrefs(this.opts.root).wake) r.card = launchWake(this, r.card);
+    return r;
   }
 
   /** Delegate a task to another harness. Refuses a prompt that contains a stored secret. */

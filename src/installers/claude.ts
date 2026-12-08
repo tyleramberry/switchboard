@@ -41,10 +41,11 @@ export function planClaude(opts: SetupOptions): Plan {
     s.hooks = upsertHookGroups(s.hooks, hookCommand(opts.root, "claude-code"), {
       SessionStart: { timeout: 15 },
       UserPromptSubmit: { timeout: 10 },
+      Stop: { timeout: 10 },
       SessionEnd: { timeout: 15 },
     });
   });
-  notes.push("hooks: SessionStart/UserPromptSubmit inject shared memory; SessionEnd captures the session into memory/sessions/");
+  notes.push("hooks: SessionStart/UserPromptSubmit inject shared memory; Stop turns a closing question into an Inbox card; SessionEnd captures the session into memory/sessions/");
   return {
     harness: "claude-code",
     status: "tested",

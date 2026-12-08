@@ -368,3 +368,5 @@ html.embed .ib-card { padding: 16px 16px 14px; }
 .audit-tbl td:nth-child(6) { white-space: normal; }
 .audit-detail td { padding: 0 16px 12px; background: var(--surface-2); }
 .audit-detail pre.log { max-height: 260px; }
+.ib-wake-err { color: var(--danger); }
+.ib-wake-reply { white-space: pre-wrap; max-height: 16em; overflow: auto; margin-top: 4px; }

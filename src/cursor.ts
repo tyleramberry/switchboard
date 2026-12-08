@@ -60,12 +60,12 @@ export async function runCursorHook(root: string, input: HookInput, opts: { comp
   const fromTranscript = typeof input.transcript_path === "string" ? basename(input.transcript_path).replace(/\.jsonl$/, "") : "";
   const ev: HookInput = {
     ...input,
-    session_id: (event === "SessionEnd" && fromTranscript) || String(input.session_id || input.conversation_id || ""),
+    session_id: ((event === "SessionEnd" || event === "Stop") && fromTranscript) || String(input.session_id || input.conversation_id || ""),
     cwd: input.cwd || (Array.isArray(input.workspace_roots) && input.workspace_roots[0]) || env.CURSOR_PROJECT_DIR || "",
   };
   const text = await runHook(root, "cursor", ev, { env });
   const full = event === "SessionStart" ? [text, startHereRule(root)].filter(Boolean).join("\n\n") : text;
-  if (event === "SessionEnd") return { output: null };
+  if (event === "SessionEnd" || event === "Stop") return { output: null };
   if (opts.compat) return { output: full ? { hookSpecificOutput: { hookEventName: event, additionalContext: full } } : null };
   if (event === "UserPromptSubmit") return { output: full ? { continue: true, additional_context: full } : { continue: true } };
   return { output: { additional_context: full } };

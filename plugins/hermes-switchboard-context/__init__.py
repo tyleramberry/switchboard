@@ -80,12 +80,11 @@ def _pre_llm_call(session_id: str = "", user_message=None, is_first_turn: bool =
     return {"context": text} if text else None
 
 
-def _on_session_end(session_id: str = "", **kwargs):
-    """Hermes fires this after every turn, so capture in the background and never block the turn."""
-    del kwargs
+def _background(payload: dict) -> None:
+    """Run the hook detached so the turn never waits on it."""
     c = _command()
-    if not session_id or not c:
-        return None
+    if not c:
+        return
     argv, env = c
     try:
         p = subprocess.Popen(
@@ -98,13 +97,32 @@ def _on_session_end(session_id: str = "", **kwargs):
             start_new_session=True,
             text=True,
         )
-        p.stdin.write(json.dumps({"hook_event_name": "SessionEnd", "session_id": str(session_id)}))
+        p.stdin.write(json.dumps(payload))
         p.stdin.close()
     except Exception:
         pass
+
+
+def _post_llm_call(session_id: str = "", assistant_response=None, platform: str = "", **kwargs):
+    """Once per turn with the final reply: a closing question to Tyler becomes a Switchboard Inbox card."""
+    del kwargs
+    sid = str(session_id or "")
+    reply = _text(assistant_response)
+    if not sid or not reply or sid.startswith("cron_") or platform == "cron":
+        return None
+    _background({"hook_event_name": "Stop", "session_id": sid, "cwd": os.getcwd(), "last_assistant_message": reply})
+    return None
+
+
+def _on_session_end(session_id: str = "", **kwargs):
+    """Hermes fires this after every turn, so capture in the background and never block the turn."""
+    del kwargs
+    if session_id:
+        _background({"hook_event_name": "SessionEnd", "session_id": str(session_id)})
     return None
 
 
 def register(ctx) -> None:
     ctx.register_hook("pre_llm_call", _pre_llm_call)
+    ctx.register_hook("post_llm_call", _post_llm_call)
     ctx.register_hook("on_session_end", _on_session_end)

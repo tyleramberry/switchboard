@@ -8,6 +8,7 @@ import { Switchboard } from "./server.js";
 import { captureSessions, defaultSources } from "./capture.js";
 import { healSkillLinks, linkedSkillDirs } from "./context.js";
 import { isGitRepo, syncRun, syncStatus } from "./sync.js";
+import { switchboardDeps, syncSkills } from "./skill-sync.js";
 import { unifiedDiff, readOrNull } from "./installers/common.js";
 import { reconcileQuietly, ReconcileReport } from "./dispatch.js";
 
@@ -26,6 +27,8 @@ export interface AutopilotResult {
   captured: string[];
   removed: string[];
   skills: Record<string, string[]>;
+  /** Two-way skill sync: `<kind> <harness>/<skill>` per change, plus errors. */
+  skillSync: { changes: string[]; errors: string[] };
   sync: { ran: boolean; ok: boolean; pushed: boolean; detail?: string };
   /** MySI Inbox cards turned into ratings, and runs ranked into memory/ this pass. */
   mysi: { recorded: number; ranked: string[]; error?: string };
@@ -35,11 +38,17 @@ export interface AutopilotResult {
 
 export async function autopilotRun(root: string, opts: { sync?: boolean; env?: NodeJS.ProcessEnv } = {}): Promise<AutopilotResult> {
   const sb = new Switchboard({ root });
-  const res: AutopilotResult = { captured: [], removed: [], skills: {}, sync: { ran: false, ok: true, pushed: false }, mysi: { recorded: 0, ranked: [] } };
+  const res: AutopilotResult = { captured: [], removed: [], skills: {}, skillSync: { changes: [], errors: [] }, sync: { ran: false, ok: true, pushed: false }, mysi: { recorded: 0, ranked: [] } };
   try {
     const cap = captureSessions(root, { sources: defaultSources(opts.env), scrubber: await sb.scrubber(), minIdleMs: AUTOPILOT_IDLE_MS });
     res.captured = cap.written;
     res.removed = cap.removed;
+    try {
+      const ss = await syncSkills(switchboardDeps(sb), { env: opts.env });
+      res.skillSync = { changes: ss.actions.filter((a) => a.kind !== "keep" && !a.error).map((a) => `${a.kind} ${a.harness}/${a.name}`), errors: ss.errors };
+    } catch (e) {
+      res.skillSync.errors.push((e as Error).message);
+    }
     for (const [h, dir] of Object.entries(linkedSkillDirs(opts.env))) {
       const healed = healSkillLinks(root, dir);
       if (healed.added.length || healed.removed.length) res.skills[h] = [...healed.added.map((s) => `+${s}`), ...healed.removed.map((s) => `-${s}`)];
@@ -69,10 +78,11 @@ function logLine(root: string, r: AutopilotResult): void {
   mkdirSync(dirname(p), { recursive: true });
   const skills = Object.entries(r.skills).map(([h, s]) => `${h}:${s.join(",")}`).join(" ");
   const sync = r.sync.ran ? `sync ${r.sync.ok ? "ok" : `FAILED (${r.sync.detail ?? "see switchboard sync status"})`}${r.sync.pushed ? " pushed" : ""}` : "sync off";
+  const ss = r.skillSync.changes.length || r.skillSync.errors.length ? `, skill sync ${r.skillSync.changes.join(",") || "-"}${r.skillSync.errors.length ? ` (${r.skillSync.errors.length} error(s))` : ""}` : "";
   const mysi = r.mysi.error ? `, mysi FAILED (${r.mysi.error})` : r.mysi.recorded || r.mysi.ranked.length ? `, mysi ${r.mysi.recorded} rated${r.mysi.ranked.length ? ` ranked ${r.mysi.ranked.join(",")}` : ""}` : "";
   const d = r.dispatch;
   const dispatch = d ? `, dispatch finished ${d.finished} lost ${d.lost} decisions ${d.decisions} started ${d.started}` : "";
-  appendFileSync(p, `${new Date().toISOString()} captured ${r.captured.length}, removed ${r.removed.length}${skills ? `, skills ${skills}` : ""}${mysi}${dispatch}, ${sync}\n`);
+  appendFileSync(p, `${new Date().toISOString()} captured ${r.captured.length}, removed ${r.removed.length}${skills ? `, skills ${skills}` : ""}${ss}${mysi}${dispatch}, ${sync}\n`);
 }
 
 // ---------------------------------------------------------------- launchd
@@ -168,6 +178,8 @@ export async function autoCli(root: string, args: string[]): Promise<number> {
     if (r.mysi.recorded || r.mysi.ranked.length || r.mysi.error) {
       console.log(r.mysi.error ? `mysi: failed: ${r.mysi.error}` : `mysi: ${r.mysi.recorded} rating(s) recorded${r.mysi.ranked.length ? `, ranked: ${r.mysi.ranked.join(", ")}` : ""}`);
     }
+    for (const c of r.skillSync.changes) console.log(`skill sync: ${c}`);
+    for (const e of r.skillSync.errors) console.log(`skill sync error: ${e}`);
     console.log(r.sync.ran ? `sync: ${r.sync.ok ? "ok" : `failed: ${r.sync.detail ?? ""}`}${r.sync.pushed ? " (pushed)" : ""}` : "sync: not run (no git remote, or --no-sync)");
   }
   return r.sync.ran && !r.sync.ok ? 1 : 0;

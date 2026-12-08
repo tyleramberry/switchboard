@@ -7,6 +7,7 @@ import { captureSessions, CaptureSources, defaultSources, listDigests, DigestInf
 import { planSkillLinks } from "./installers/common.js";
 import { cursorConfigDir, routeHook, runCursorHook } from "./cursor.js";
 import { autoAskFromStop, recordSession } from "./wake.js";
+import { skillSyncHook } from "./skill-sync.js";
 
 /**
  * Auto-context: what the harness hooks inject so an agent starts with the shared Home in view
@@ -31,6 +32,7 @@ export const CONTEXT_LIMITS = {
   projectNotes: 3,
   promptHits: 3,
   startBudgetMs: 2500,
+  skillSyncBudgetMs: 800,
   promptBudgetMs: 1200,
   minPromptChars: 12,
 } as const;
@@ -361,11 +363,13 @@ export async function runHook(root: string, harness: string, input: HookInput, o
     const injected: string[] = [];
 
     if (event === "SessionStart") {
+      const synced = await skillSyncHook(sb, opts.env, CONTEXT_LIMITS.skillSyncBudgetMs);
       const dir = linkedSkillDirs(opts.env)[harness];
       const healed = dir ? healSkillLinks(root, dir) : { added: [], removed: [] };
       const s = startContext(sb, { cwd: input.cwd, sessionId: sid, now });
       if (s.text) chunks.push(s.text);
       injected.push(...s.paths);
+      if (synced) chunks.push(synced);
       if (healed.added.length) chunks.push(`Switchboard linked ${healed.added.length} new shared skill(s): ${healed.added.join(", ")}.`);
       entry.paths = [];
     }

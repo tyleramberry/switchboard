@@ -47,6 +47,7 @@ export function planCodex(opts: SetupOptions): Plan {
     h.hooks = upsertHookGroups(h.hooks, hookCommand(opts.root, "codex"), {
       SessionStart: { timeout: 15 },
       UserPromptSubmit: { timeout: 10 },
+      Stop: { timeout: 10 },
       SessionEnd: { timeout: 3 },
     });
   });

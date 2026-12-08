@@ -72,6 +72,23 @@ export interface InboxCard {
   pickedUpAt: string | null;
   distilledAt: string | null;
   savedAsRule: boolean;
+  /** The harness session that asked, so deciding can resume it. */
+  session: { id: string; cwd: string } | null;
+  /** "auto" when a Stop hook turned the agent's closing question into this card. */
+  origin: "agent" | "auto";
+  wake: CardWake | null;
+}
+
+export const WAKE_STATUSES = ["waking", "woken", "failed"] as const;
+export type WakeStatus = (typeof WAKE_STATUSES)[number];
+
+export interface CardWake {
+  status: WakeStatus;
+  /** The resumed turn's final reply (scrubbed, truncated). */
+  reply: string;
+  error: string;
+  startedAt: string | null;
+  finishedAt: string | null;
 }
 
 export interface SubmitInput {
@@ -84,7 +101,12 @@ export interface SubmitInput {
   priority?: string;
   blockingCount?: number;
   artifacts?: { path: string; caption?: string }[];
+  sessionId?: string;
+  cwd?: string;
+  origin?: "agent" | "auto";
 }
+
+export const SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
 const ID_RE = /^ib_[0-9a-f]{12}$/;
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -182,8 +204,15 @@ function rowToCard(r: any): InboxCard {
     pickedUpAt: r.picked_up_at ?? null,
     distilledAt: r.distilled_at ?? null,
     savedAsRule: Number(r.saved_as_rule) === 1,
+    session: r.session_id ? { id: r.session_id, cwd: r.cwd ?? "" } : null,
+    origin: r.origin === "auto" ? "auto" : "agent",
+    wake: r.wake_status
+      ? { status: r.wake_status, reply: r.wake_reply ?? "", error: r.wake_error ?? "", startedAt: r.wake_started_at ?? null, finishedAt: r.wake_finished_at ?? null }
+      : null,
   };
 }
+
+const ADDED_COLUMNS = ["session_id", "cwd", "origin", "wake_status", "wake_reply", "wake_error", "wake_started_at", "wake_finished_at"];
 
 const SCHEMA = `
   PRAGMA journal_mode=WAL;
@@ -226,6 +255,16 @@ export class InboxStore {
     mkdirSync(p.state, { recursive: true });
     this.db = new DatabaseSync(p.inboxDb);
     this.db.exec(SCHEMA);
+    const cols = new Set((this.db.prepare("PRAGMA table_info(inbox_cards)").all() as { name: string }[]).map((c) => c.name));
+    for (const c of ADDED_COLUMNS) {
+      if (cols.has(c)) continue;
+      try {
+        this.db.exec(`ALTER TABLE inbox_cards ADD COLUMN ${c} TEXT`);
+      } catch (e) {
+        if (!/duplicate column/i.test((e as Error).message)) throw e;
+      }
+    }
+    this.db.exec("CREATE INDEX IF NOT EXISTS idx_inbox_session ON inbox_cards(session_id, status)");
   }
 
   close(): void {
@@ -282,7 +321,13 @@ export class InboxStore {
       const caption = text(a?.caption, `artifact ${i + 1} caption`, LIMITS.caption, false);
       return { src, file: `${i + 1}-${slug(basename(src, extname(src)))}.${ext}`, caption };
     });
-    return { title, summary, options, harness, agent, project, priority: priority as Priority, blockingCount, artifacts };
+    const sessionId = text(input?.sessionId, "session", 128, false);
+    if (sessionId && !SESSION_ID_RE.test(sessionId)) throw new InboxError("session must be a harness session id (letters, digits, . _ : -)");
+    const cwd = text(input?.cwd, "cwd", 1024, false);
+    if (cwd && (!isAbsolute(cwd) || /[\r\n]/.test(cwd))) throw new InboxError("cwd must be an absolute path");
+    if (cwd && !sessionId) throw new InboxError("cwd needs a session");
+    const origin = input?.origin === "auto" ? "auto" : "agent";
+    return { title, summary, options, harness, agent, project, priority: priority as Priority, blockingCount, artifacts, sessionId, cwd, origin };
   }
 
   submit(input: SubmitInput): InboxCard {
@@ -307,6 +352,46 @@ export class InboxStore {
       rmSync(dir, { recursive: true, force: true });
       throw e;
     }
+    if (v.sessionId || v.origin === "auto") {
+      this.db.prepare("UPDATE inbox_cards SET session_id = ?, cwd = ?, origin = ? WHERE id = ?").run(v.sessionId || null, v.cwd || null, v.origin, id);
+    }
+    return this.get(id);
+  }
+
+  /** Open cards (snoozed included) that will resume this harness session when decided. */
+  openForSession(harness: string, sessionId: string): InboxCard[] {
+    return this.db
+      .prepare("SELECT * FROM inbox_cards WHERE status = 'open' AND harness = ? AND session_id = ? ORDER BY created_at ASC, rowid ASC")
+      .all(harness, sessionId)
+      .map(rowToCard);
+  }
+
+  /** Cards of the same session still resuming, older than `id` (wakes of one session run in order). */
+  earlierWakes(id: string): InboxCard[] {
+    const c = this.get(id);
+    if (!c.session) return [];
+    return this.db
+      .prepare(
+        `SELECT * FROM inbox_cards WHERE harness = ? AND session_id = ? AND wake_status = 'waking' AND id != ?
+           AND (wake_started_at < ? OR (wake_started_at = ? AND rowid < (SELECT rowid FROM inbox_cards WHERE id = ?)))`,
+      )
+      .all(c.harness, c.session.id, id, c.wake?.startedAt ?? "", c.wake?.startedAt ?? "", id)
+      .map(rowToCard);
+  }
+
+  setWake(id: string, w: { status: WakeStatus; reply?: string; error?: string; start?: boolean }): InboxCard {
+    this.get(id);
+    const now = this.iso();
+    if (w.start) {
+      this.db
+        .prepare("UPDATE inbox_cards SET wake_status = ?, wake_reply = '', wake_error = ?, wake_started_at = ?, wake_finished_at = NULL WHERE id = ?")
+        .run(w.status, w.error ?? "", now, id);
+    } else {
+      this.db
+        .prepare("UPDATE inbox_cards SET wake_status = ?, wake_reply = ?, wake_error = ?, wake_finished_at = ? WHERE id = ?")
+        .run(w.status, w.reply ?? "", w.error ?? "", w.status === "waking" ? null : now, id);
+    }
+    if (w.status === "woken") this.db.prepare("UPDATE inbox_cards SET picked_up_at = COALESCE(picked_up_at, ?) WHERE id = ?").run(now, id);
     return this.get(id);
   }
 

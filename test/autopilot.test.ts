@@ -257,7 +257,9 @@ test("setup installs hooks: Claude settings.json keeps other hooks; Codex hooks.
     const st = JSON.parse(readFileSync(join(cdir, "settings.json"), "utf8"));
     assert.equal(st.model, "opus");
     assert.deepEqual(st.hooks.PostToolUse, [theirs]);
-    assert.equal(st.hooks.Stop.length, 1);
+    assert.equal(st.hooks.Stop.length, 2, "their Stop hook kept, ours added once");
+    assert.deepEqual(st.hooks.Stop[0], { hooks: [{ type: "command", command: "ping" }] });
+    assert.match(st.hooks.Stop[1].hooks[0].command, /cli\.js' hook claude-code$/);
     for (const ev of ["SessionStart", "UserPromptSubmit", "SessionEnd"]) {
       assert.equal(st.hooks[ev].length, 1, `${ev} installed once`);
       assert.match(st.hooks[ev][0].hooks[0].command, /SWITCHBOARD_HOME='.*' '.*node.*' '.*cli\.js' hook claude-code$/);
@@ -267,6 +269,7 @@ test("setup installs hooks: Claude settings.json keeps other hooks; Codex hooks.
     await runSetup("codex", { root: s.root, configDir: xdir, dryRun: false, log });
     const hj = JSON.parse(readFileSync(join(xdir, "hooks.json"), "utf8"));
     assert.equal(hj.hooks.SessionEnd[0].hooks[0].timeout, 3);
+    assert.match(hj.hooks.Stop[0].hooks[0].command, /hook codex$/);
     assert.match(hj.hooks.UserPromptSubmit[0].hooks[0].command, /hook codex$/);
 
     const hdir = join(s.base, "hermes-cfg");

@@ -15,6 +15,7 @@ import { todoCli } from "./todos.js";
 import { hookCli, runHook } from "./context.js";
 import { captureSessions } from "./capture.js";
 import { autoCli, runAutopilotSetup } from "./autopilot.js";
+import { loadPrefs, reapStaleWakes, resolveSession, runWake, savePrefs, sessionCwd } from "./wake.js";
 
 const USAGE = `switchboard ${VERSION}
 
@@ -46,12 +47,14 @@ Usage:
       submit --title T --summary S --option A --option B [--option ...] --harness H
              [--agent A] [--project P] [--priority p0|p1|p2|p3] [--blocks N]
              [--artifact /abs/shot.png:caption]
+             [--session ID [--cwd D] | --no-session]   (default: the calling harness session)
       list [--view open|snoozed|resolved] [--harness H]
       status <id>
       decide <id> --decision 1|"free text" [--feedback F] [--save-rule]
       snooze <id> --until 2h|tomorrow|ISO
       poll [--harness H] [--agent A] [--ack]
       distill-export [--mark-distilled]
+      config [--auto-ask on|off] [--wake on|off]   closing questions become cards; deciding resumes the session
   switchboard sync [status|pull|push|run|init-remote <url>] [--message M] [--json]
       keep Home (memory, skills) in lockstep across Macs over a git remote
   switchboard delegate <command> [--json]   cross-harness delegation (Chief of Staff)
@@ -102,7 +105,14 @@ function artifactArg(s: string): { path: string; caption: string } {
 
 function cardLine(c: InboxCard): string {
   const when = c.status === "resolved" ? `decided ${c.decidedAt} -> ${c.decisionLabel}` : c.snoozedUntil ? `snoozed until ${c.snoozedUntil}` : `created ${c.createdAt}`;
-  return `${c.id}  ${c.priority}  blocks ${c.blockingCount}  ${c.harness}${c.agent ? "/" + c.agent : ""}  ${c.title}\n    ${when}`;
+  const wake = c.wake ? `\n    resume ${c.wake.status}${c.wake.finishedAt ? ` ${c.wake.finishedAt}` : ""}${c.wake.error ? `: ${c.wake.error}` : ""}` : "";
+  return `${c.id}  ${c.priority}  blocks ${c.blockingCount}  ${c.harness}${c.agent ? "/" + c.agent : ""}  ${c.title}\n    ${when}${wake}`;
+}
+
+function onOff(v: string | undefined, name: string): boolean | undefined {
+  if (v === undefined) return undefined;
+  if (v !== "on" && v !== "off") throw new Error(`${name} must be on or off`);
+  return v === "on";
 }
 
 async function inbox(root: string, args: string[]): Promise<number> {
@@ -119,31 +129,54 @@ async function inbox(root: string, args: string[]): Promise<number> {
     switch (sub) {
       case "submit": {
         const blocks = flag(args, "--blocks");
+        const harness = flag(args, "--harness") ?? "";
+        const noSession = bool(args, "--no-session");
+        const sessionArg = flag(args, "--session");
+        const cwdArg = flag(args, "--cwd");
+        const session = noSession
+          ? null
+          : sessionArg
+            ? { id: sessionArg, cwd: cwdArg ?? (sessionCwd(root, harness, sessionArg) || process.cwd()) }
+            : harness
+              ? resolveSession(root, harness, { cwd: process.cwd() })
+              : null;
         const c = await sb.inboxSubmit({
           title: flag(args, "--title") ?? "",
           summary: flag(args, "--summary") ?? "",
           options: multi(args, "--option"),
-          harness: flag(args, "--harness") ?? "",
+          harness,
           agent: flag(args, "--agent"),
           project: flag(args, "--project"),
           priority: flag(args, "--priority"),
           blockingCount: blocks === undefined ? undefined : Number(blocks),
           artifacts: multi(args, "--artifact").map(artifactArg),
+          sessionId: session?.id,
+          cwd: session?.cwd,
         });
-        out({ id: c.id, status: c.status }, `${c.id} open`);
+        out(
+          { id: c.id, status: c.status, session: c.session },
+          `${c.id} open${c.session ? `\n    deciding it resumes ${c.harness} session ${c.session.id}` : ""}`,
+        );
         return 0;
       }
       case "list": {
         const view = (flag(args, "--view") ?? "open") as InboxView;
         const harness = flag(args, "--harness");
         const pruned = sb.inbox.prune(30);
+        reapStaleWakes(sb);
         const cards = sb.inbox.list(view, { harness });
         out({ view, pruned: pruned.removed, cards }, cards.length ? cards.map(cardLine).join("\n") : `no ${view} cards`);
         return 0;
       }
       case "status": {
+        reapStaleWakes(sb);
         const c = sb.inbox.get(id());
-        out(c, `${cardLine(c)}${c.feedback ? `\n    feedback: ${c.feedback}` : ""}`);
+        const extra = [
+          c.feedback ? `feedback: ${c.feedback}` : "",
+          c.session ? `session: ${c.session.id}${c.session.cwd ? ` in ${c.session.cwd}` : ""}` : "",
+          c.wake?.reply ? `reply: ${c.wake.reply}` : "",
+        ].filter(Boolean);
+        out(c, `${cardLine(c)}${extra.map((l) => `\n    ${l}`).join("")}`);
         return 0;
       }
       case "decide": {
@@ -151,7 +184,8 @@ async function inbox(root: string, args: string[]): Promise<number> {
         const decision = flag(args, "--decision");
         if (!decision) throw new Error("inbox decide needs --decision");
         const r = await sb.inboxDecide(cardId, { decision, feedback: flag(args, "--feedback"), saveRule: bool(args, "--save-rule"), source: "switchboard-cli" });
-        out(r, `${r.card.id} resolved -> ${r.card.decisionLabel}${r.rule ? `\n    rule saved: memory/${r.rule.path}` : ""}`);
+        const woke = r.card.wake ? `\n    resume ${r.card.wake.status}${r.card.wake.error ? `: ${r.card.wake.error}` : ` (check: switchboard inbox status ${r.card.id})`}` : "";
+        out(r, `${r.card.id} resolved -> ${r.card.decisionLabel}${r.rule ? `\n    rule saved: memory/${r.rule.path}` : ""}${woke}`);
         return 0;
       }
       case "snooze": {
@@ -165,6 +199,18 @@ async function inbox(root: string, args: string[]): Promise<number> {
       case "poll": {
         const cards = sb.inbox.poll({ harness: flag(args, "--harness"), agent: flag(args, "--agent"), ack: bool(args, "--ack") });
         out({ cards }, cards.length ? cards.map(cardLine).join("\n") : "no new decisions");
+        return 0;
+      }
+      case "wake-run": {
+        const c = await runWake(sb, id());
+        out(c, cardLine(c));
+        return c.wake?.status === "woken" ? 0 : 1;
+      }
+      case "config": {
+        const autoAsk = onOff(flag(args, "--auto-ask"), "--auto-ask");
+        const wake = onOff(flag(args, "--wake"), "--wake");
+        const p = autoAsk === undefined && wake === undefined ? loadPrefs(root) : savePrefs(root, { ...(autoAsk === undefined ? {} : { autoAsk }), ...(wake === undefined ? {} : { wake }) });
+        out(p, `auto-ask ${p.autoAsk ? "on" : "off"}  (a closing question in a harness becomes a card)\nwake     ${p.wake ? "on" : "off"}  (deciding a card resumes the session that asked)\ntimeout  ${p.wakeTimeoutSec}s`);
         return 0;
       }
       case "distill-export": {

@@ -28,6 +28,7 @@ import { unifiedDiff, applyPlan, Plan } from "../installers/common.js";
 import { PathError } from "../memory.js";
 import { homePaths } from "../home.js";
 import { InboxError, InboxView, ARTIFACT_MIME } from "../inbox.js";
+import { reapStaleWakes } from "../wake.js";
 import { TodoStore, TodoError, TodoFilters } from "../todos.js";
 import { SKILL_NAME } from "../skills.js";
 import { PolicyError } from "../secret-run.js";
@@ -275,6 +276,7 @@ export class UiApi {
     const v = (view || "open") as InboxView;
     if (!["open", "snoozed", "resolved"].includes(v)) throw new HttpError(400, "view must be open, snoozed or resolved");
     const pruned = this.sb.inbox.prune(30).removed;
+    reapStaleWakes(this.sb);
     return { view: v, pruned, counts: this.sb.inbox.counts(), cards: this.sb.inbox.list(v, { harness }) };
   }
 

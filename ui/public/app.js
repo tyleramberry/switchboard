@@ -1036,6 +1036,8 @@
       (k.blockingCount ? '<span class="pill">blocks ' + esc(k.blockingCount) + "</span>" : "") +
       '<span class="tag">' + esc(k.harness + (k.agent ? "/" + k.agent : "")) + "</span>" +
       (k.project ? '<span class="tag">' + esc(k.project) + "</span>" : "") +
+      (k.session ? '<span class="tag" title="Deciding resumes this session with your answer">resumes ' + esc(k.harness) + " session</span>" : "") +
+      (k.origin === "auto" ? '<span class="faint small">from the agent\'s closing question</span>' : "") +
       '<span class="faint small">' + esc(ago(k.createdAt)) + "</span>" +
       (k.snoozedUntil && ib.view === "snoozed" ? '<span class="faint small">until ' + esc(new Date(k.snoozedUntil).toLocaleString()) + "</span>" : "");
     var opts = k.options.map(function (o, i) {
@@ -1078,9 +1080,22 @@
     if (!ib.cards.length) return '<div class="card"><div class="empty">No resolved decisions yet. Resolved cards are kept for 30 days.</div></div>';
     return '<div class="card"><ul class="list">' + ib.cards.map(function (k) {
       return '<li><div class="grow"><div>' + esc(k.title) + '</div><div class="faint small">' + esc(k.harness) + " &middot; " + esc(ago(k.decidedAt)) + " &middot; " +
-        esc(k.decisionLabel) + (k.feedback ? " &middot; &ldquo;" + esc(k.feedback) + "&rdquo;" : "") + "</div></div>" +
-        (k.savedAsRule ? pill("rule", "ok") : "") + (k.pickedUpAt ? pill("picked up", "") : pill("waiting for agent", "warn")) + "</li>";
+        esc(k.decisionLabel) + (k.feedback ? " &middot; &ldquo;" + esc(k.feedback) + "&rdquo;" : "") + "</div>" +
+        wakeDetail(k) + "</div>" +
+        (k.savedAsRule ? pill("rule", "ok") : "") + wakePill(k) + "</li>";
     }).join("") + "</ul></div>";
+  }
+  var WAKE = { waking: ["resuming ", "warn"], woken: ["resumed ", "ok"], failed: ["resume failed", "err"] };
+  function wakePill(k) {
+    if (!k.wake) return k.pickedUpAt ? pill("picked up", "") : pill("waiting for agent", "warn");
+    var w = WAKE[k.wake.status] || [k.wake.status, ""];
+    return pill(k.wake.status === "failed" ? w[0] : w[0] + k.harness, w[1]);
+  }
+  function wakeDetail(k) {
+    if (!k.wake) return "";
+    if (k.wake.status === "failed") return '<div class="small ib-wake-err">' + esc(k.wake.error || "the resume failed") + "</div>";
+    if (k.wake.status === "woken" && k.wake.reply) return '<details class="small"><summary class="faint">Agent replied ' + esc(ago(k.wake.finishedAt || k.decidedAt)) + '</summary><div class="mono small ib-wake-reply">' + esc(k.wake.reply) + "</div></details>";
+    return k.wake.status === "waking" ? '<div class="faint small">Resuming the session with your answer since ' + esc(ago(k.wake.startedAt || k.decidedAt)) + "</div>" : "";
   }
   function moveCard(d) {
     if (!ib.cards.length) return;
@@ -1102,7 +1117,8 @@
     var fb = $("#ib-fb") ? $("#ib-fb").value.trim() : "";
     api("POST", "/api/inbox/" + encodeURIComponent(k.id) + "/decide", { decision: key, feedback: fb || undefined, save_rule: ib.rule })
       .then(function (r) {
-        toast("Decided: " + r.card.decisionLabel + (r.rule ? " (rule saved)" : ""));
+        toast("Decided: " + r.card.decisionLabel + (r.rule ? " (rule saved)" : "") +
+          (r.card.wake ? (r.card.wake.status === "failed" ? ". Resume failed: " + r.card.wake.error : ". Resuming the " + r.card.harness + " session") : ""), r.card.wake && r.card.wake.status === "failed");
         ib.rule = false;
         if (r.rule) refreshGit();
         return loadInbox();

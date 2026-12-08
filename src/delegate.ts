@@ -519,7 +519,7 @@ function audit(path: string | undefined, entry: Record<string, unknown>): void {
   }
 }
 
-interface SpawnResult {
+export interface SpawnResult {
   code: number | null;
   out: string;
   err: string;
@@ -527,7 +527,7 @@ interface SpawnResult {
   spawnError: string | null;
 }
 
-function runChild(cmd: HarnessCommand, opts: { cwd: string; env: Record<string, string>; timeoutMs: number }): Promise<SpawnResult> {
+export function runChild(cmd: HarnessCommand, opts: { cwd: string; env: Record<string, string>; timeoutMs: number }): Promise<SpawnResult> {
   return new Promise((resolve) => {
     let child: ReturnType<typeof spawn>;
     try {

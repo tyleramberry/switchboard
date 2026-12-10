@@ -258,6 +258,21 @@ test("near-duplicate detection", () => {
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(24)]);
 const inboxIds: Record<string, string> = {};
 
+test("dashboard reports open tasks in todosOpen and counts.todos", async () => {
+  const base = (await call("GET", "/api/dashboard")).json;
+  assert.equal(typeof base.todosOpen, "number");
+  assert.equal(typeof base.counts.todos, "number");
+  const c = await call("POST", "/api/todos", { title: "UI open task", ownerType: "personal", section: "Today" });
+  assert.equal(c.status, 201, c.text);
+  const id = c.json.todo.id;
+  const d = await call("GET", "/api/dashboard");
+  assert.ok(d.json.todosOpen >= base.todosOpen + 1, "open task increments todosOpen");
+  assert.equal(d.json.todosOpen, d.json.counts.todos);
+  // completing it drops the open count
+  await call("PATCH", `/api/todos/${id}`, { status: "done" });
+  assert.equal((await call("GET", "/api/dashboard")).json.todosOpen, base.todosOpen);
+});
+
 test("inbox: queue in leverage order with counts on the dashboard", async () => {
   const img = join(dirs, "header.png");
   writeFileSync(img, PNG);
@@ -326,6 +341,23 @@ test("inbox: snooze and decide (with save_rule) over the API", async () => {
   const plain = await call("POST", `/api/inbox/${inboxIds.mid}/decide`, { decision: "2" });
   assert.equal(plain.json.rule, null);
   assert.deepEqual((await call("GET", "/api/inbox")).json.counts, { open: 0, snoozed: 1, resolved: 2 });
+});
+
+test("inbox: custom free-text decision sets decisionLabel to the text", async () => {
+  const sb = new Switchboard({ root: home.root, store: new KeychainStore(kc.path) });
+  let id: string;
+  try {
+    id = (await sb.inboxSubmit({ title: "Custom answer", summary: "s", options: ["Option A", "Option B"], harness: "hermes" })).id;
+  } finally {
+    sb.close();
+  }
+  const text = "Go with the blue theme and ship it";
+  const d = await call("POST", `/api/inbox/${id}/decide`, { decision: text });
+  assert.equal(d.status, 200, d.text);
+  assert.equal(d.json.card.status, "resolved");
+  assert.equal(d.json.card.decision, text);
+  assert.equal(d.json.card.decisionLabel, text);
+  assert.equal(d.json.rule, null);
 });
 
 test("inbox: embed mode is served by the same CSP-locked page", async () => {

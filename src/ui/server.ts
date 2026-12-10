@@ -248,8 +248,11 @@ export class UiApi {
     if (secretsError) attention.push({ kind: "manifest", message: `Manifest not loadable: ${secretsError}` });
     const inbox = this.sb.inbox.counts();
     if (inbox.open) attention.unshift({ kind: "inbox", message: `${inbox.open} decision${inbox.open === 1 ? "" : "s"} waiting in the Inbox` });
+    const todoSummary = this.todos.summary();
+    const todosOpen = (todoSummary.byStatus.todo || 0) + (todoSummary.byStatus.in_progress || 0) + (todoSummary.byStatus.blocked || 0);
     return {
       inboxOpenCount: inbox.open,
+      todosOpen,
       home: p.root,
       doctor: findings,
       pin: pinState(p.manifest),
@@ -261,6 +264,7 @@ export class UiApi {
         secrets: secrets.length,
         harnesses: harnesses.filter((h) => h.state === "installed").length,
         inbox: inbox.open,
+        todos: todosOpen,
       },
       attention,
     };

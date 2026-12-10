@@ -42,6 +42,7 @@
     clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     pin: '<path d="M9 4h6l-1 5 3 3v2H7v-2l3-3z"/><path d="M12 14v6"/>',
     activity: '<path d="M3 12h4l2.5-7 4 14 2.5-7H21"/>',
+    menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
   };
   function icon(name) { return '<span class="icon"><svg viewBox="0 0 24 24">' + (ICONS[name] || "") + "</svg></span>"; }
   function hydrateIcons(root) {
@@ -183,6 +184,24 @@
   }
   function go(section, arg) { location.hash = "#/" + section + (arg ? "/" + encodeURIComponent(arg) : ""); }
 
+  // ---------- narrow-window nav drawer (<= 900px) ----------
+  function openDrawer() {
+    var sb = $(".sidebar");
+    if (sb) sb.classList.add("open");
+    var bd = $("#sidebar-backdrop");
+    if (bd) bd.hidden = false;
+  }
+  function closeDrawer() {
+    var sb = $(".sidebar");
+    if (sb) sb.classList.remove("open");
+    var bd = $("#sidebar-backdrop");
+    if (bd) bd.hidden = true;
+  }
+  $("#menu-btn").addEventListener("click", openDrawer);
+  $("#sidebar-backdrop").addEventListener("click", closeDrawer);
+  // Navigating (via the nav links) closes the drawer.
+  $("#nav").addEventListener("click", function (e) { if (e.target.closest("a")) closeDrawer(); });
+
   function setPage(title, actionsHtml) {
     $("#page-title").textContent = title;
     $("#topbar-actions").innerHTML = actionsHtml || "";
@@ -240,7 +259,7 @@
       gitState = d.git;
       $("#home-path").textContent = d.home;
       $("#home-path").title = d.home;
-      counts = { inbox: d.inboxOpenCount, memory: d.counts.notes, handoffs: d.counts.handoffs, skills: d.counts.skills, secrets: d.counts.secrets };
+      counts = { inbox: d.inboxOpenCount, todos: d.counts.todos, memory: d.counts.notes, handoffs: d.counts.handoffs, skills: d.counts.skills, secrets: d.counts.secrets };
       renderNav();
       headerWithCommit("Dashboard", '<button class="btn" id="dash-refresh">' + icon("refresh") + "<span>Refresh</span></button>");
       $("#dash-refresh").onclick = render;
@@ -271,7 +290,7 @@
         '<div class="stack content-narrow">' +
         '<div class="stats">' + stat("Inbox", d.inboxOpenCount, "#/inbox") + stat("Notes", d.counts.notes, "#/memory") + stat("Handoffs", d.counts.handoffs, "#/handoffs") +
         stat("Skills", d.counts.skills, "#/skills") + stat("Secrets", d.counts.secrets, "#/secrets") +
-        stat("Harnesses wired", d.counts.harnesses, "#/harnesses") + "</div>" +
+        stat("Harnesses wired", d.counts.harnesses, "#/harnesses") + stat("Open tasks", d.counts.todos, "#/todos") + "</div>" +
         '<div class="card"><div class="card-head"><h3>Needs attention</h3><span class="sub">' + d.attention.length + '</span></div><ul class="list" id="attn">' + attention + "</ul></div>" +
         '<div class="grid-2">' +
         '<div class="card"><div class="card-head"><h3>Doctor</h3><div class="right">' + pill("manifest " + d.pin, pinKind) +
@@ -982,7 +1001,7 @@
         '<div class="stat"><div class="label">Denied</div><div class="value">' + denied + "</div></div>" +
         '<div class="stat"><div class="label">Errors</div><div class="value">' + err + "</div></div>" +
         '<div class="stat"><div class="label">Actions tracked</div><div class="value">' + Object.keys(totals.byAction).length + "</div></div>" +
-        '<div class="stat"><div class="label">All logged</div><div class="value">' + (totals.byOutcome.ok || 0) + (totals.byOutcome.denied || 0) + (totals.byOutcome.error || 0) + "</div></div>";
+        '<div class="stat"><div class="label">All logged</div><div class="value">' + ((totals.byOutcome.ok || 0) + (totals.byOutcome.denied || 0) + (totals.byOutcome.error || 0)) + "</div></div>";
       var actions = Object.keys(totals.byAction).sort();
       $("#audit-actions").innerHTML =
         auditChip("All actions", "", "action", "") +
@@ -1113,6 +1132,8 @@
       '<div class="ib-opts">' + opts + "</div>" +
       '<div class="ib-feedback"><textarea id="ib-fb" rows="2" maxlength="2000" placeholder="Optional feedback for the agent (f to type, v to dictate)"></textarea>' +
       '<button class="icon-btn" id="ib-mic" title="Dictate (v)">' + icon("mic") + "</button></div>" +
+      '<div class="ib-custom"><input type="text" id="ib-custom" maxlength="200" placeholder="Or write your own answer" autocomplete="off">' +
+      '<button class="btn primary" id="ib-custom-send">Send</button></div>' +
       '<div class="ib-actions"><button class="btn sm" id="ib-z2">' + icon("clock") + '<span>Snooze 2h</span><kbd>s</kbd></button>' +
       '<button class="btn sm" id="ib-zt"><span>Tomorrow</span><kbd>S</kbd></button>' +
       '<button class="btn sm' + (ib.rule ? " on" : "") + '" id="ib-rule" aria-pressed="' + ib.rule + '">' + icon("pin") + '<span>Save as rule</span><kbd>m</kbd></button></div>' +
@@ -1125,6 +1146,8 @@
     $("#ib-zt").onclick = function () { snoozeCard("tomorrow"); };
     $("#ib-rule").onclick = toggleRule;
     $("#ib-mic").onclick = toggleDictation;
+    $("#ib-custom-send").onclick = decideCustom;
+    $("#ib-custom").addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); decideCustom(); } });
     bindEmbedTabs();
     k.artifacts.forEach(function (a, i) {
       fetch("/api/inbox/artifact/" + encodeURIComponent(k.id) + "/" + encodeURIComponent(a.file), { headers: { "x-switchboard-token": TOKEN } })
@@ -1177,8 +1200,29 @@
     var fb = $("#ib-fb") ? $("#ib-fb").value.trim() : "";
     api("POST", "/api/inbox/" + encodeURIComponent(k.id) + "/decide", { decision: key, feedback: fb || undefined, save_rule: ib.rule })
       .then(function (r) {
-        toast("Decided: " + r.card.decisionLabel + (r.rule ? " (rule saved)" : "") +
-          (r.card.wake ? (r.card.wake.status === "failed" ? ". Resume failed: " + r.card.wake.error : ". Resuming the " + r.card.harness + " session") : ""), r.card.wake && r.card.wake.status === "failed");
+        decisionToast(r);
+        ib.rule = false;
+        if (r.rule) refreshGit();
+        return loadInbox();
+      })
+      .catch(fail)
+      .then(function () { ib.busy = false; });
+  }
+  function decisionToast(r) {
+    toast("Decided: " + r.card.decisionLabel + (r.rule ? " (rule saved)" : "") +
+      (r.card.wake ? (r.card.wake.status === "failed" ? ". Resume failed: " + r.card.wake.error : ". Resuming the " + r.card.harness + " session") : ""), r.card.wake && r.card.wake.status === "failed");
+  }
+  function decideCustom() {
+    var k = ib.cards[ib.idx];
+    if (!k || ib.busy || ib.view === "resolved") return;
+    var inp = $("#ib-custom");
+    if (!inp) return;
+    var text = inp.value.trim();
+    if (!text) return;
+    ib.busy = true;
+    api("POST", "/api/inbox/" + encodeURIComponent(k.id) + "/decide", { decision: text, save_rule: ib.rule })
+      .then(function (r) {
+        decisionToast(r);
         ib.rule = false;
         if (r.rule) refreshGit();
         return loadInbox();
@@ -1278,7 +1322,7 @@
   $("#open-palette").addEventListener("click", openPalette);
   document.addEventListener("keydown", function (e) {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); $("#palette").hidden ? openPalette() : closePalette(); }
-    else if (e.key === "Escape") { if (!$("#palette").hidden) closePalette(); else if (!$("#modal").hidden) closeModal(); }
+    else if (e.key === "Escape") { if (!$("#palette").hidden) closePalette(); else if (!$("#modal").hidden) closeModal(); else if (!$("#sidebar-backdrop").hidden) closeDrawer(); }
   });
 
   // ---------- boot ----------
@@ -1290,10 +1334,29 @@
     render();
   });
   api("GET", "/api/dashboard").then(function (d) {
-    counts = { inbox: d.inboxOpenCount, memory: d.counts.notes, handoffs: d.counts.handoffs, skills: d.counts.skills, secrets: d.counts.secrets };
+    counts = { inbox: d.inboxOpenCount, todos: d.counts.todos, memory: d.counts.notes, handoffs: d.counts.handoffs, skills: d.counts.skills, secrets: d.counts.secrets };
     gitState = d.git;
     $("#home-path").textContent = d.home;
     renderNav();
   }).catch(function () {});
   render();
+
+  // ---------- gentle live refresh (every 5s, only while the tab is visible) ----------
+  function userTyping() {
+    var a = document.activeElement;
+    return !!a && a !== document.body && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName);
+  }
+  function pollTick() {
+    if (document.visibilityState !== "visible") return;
+    if (inboxActive()) {
+      if (ib.busy || ib.rec) return; // mid-decision or dictating
+      if (userTyping()) return; // typing feedback or a custom answer
+      loadInbox().catch(function () {});
+    } else if (route().section === "todos" && $("#td-list")) {
+      if (!$("#modal").hidden) return; // a modal is open
+      if (userTyping()) return; // typing in an input/textarea
+      loadTodos().catch(function () {});
+    }
+  }
+  setInterval(pollTick, 5000);
 })();

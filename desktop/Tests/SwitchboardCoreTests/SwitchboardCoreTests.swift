@@ -71,6 +71,56 @@ struct ModelDecodingTests {
         #expect(list.cards[0].artifacts.first?.file == "shot.png")
     }
 
+    @Test func testInboxCardDetailsSessionOriginAndWake() throws {
+        let list = try decode(InboxList.self, #"""
+        {"view":"resolved","counts":{"open":0,"snoozed":0,"resolved":1},
+         "cards":[{"id":"ib_2","title":"MySI naming","summary":"Pick one","details":"## Options\n- A\n- B","harness":"mysi","agent":"mysi","project":"","priority":"p2",
+                   "blockingCount":0,"status":"resolved","options":[{"key":"1","label":"A"}],"artifacts":[],
+                   "createdAt":"2026-12-06T00:00:00Z","snoozedUntil":null,"decision":"1","decisionLabel":"A","feedback":null,
+                   "decidedAt":"2026-12-06T01:00:00Z","pickedUpAt":null,"savedAsRule":false,
+                   "session":{"id":"sess-1","cwd":"/tmp/x"},"origin":"auto",
+                   "wake":{"status":"woken","reply":"named it A","error":"","startedAt":"2026-12-06T01:00:01Z","finishedAt":"2026-12-06T01:00:30Z"}}]}
+        """#)
+        let card = try #require(list.cards.first)
+        #expect(card.details?.contains("Options") == true)
+        #expect(card.harness == "mysi")
+        #expect(card.session?.id == "sess-1")
+        #expect(card.session?.cwd == "/tmp/x")
+        #expect(card.origin == "auto")
+        #expect(card.wake?.status == "woken")
+        #expect(card.wake?.reply == "named it A")
+        #expect(card.wake?.finishedAt != nil)
+    }
+
+    @Test func testTodoDetailDecodesDispatch() throws {
+        let d = try decode(TodoDetail.self, #"""
+        {"todo":{"id":"td_1","title":"Fix the bug","description":"","project":"General","section":"Today","ownerType":"agent","assignee":"codex",
+                 "status":"blocked","priority":"p1","dueDate":null,"createdBy":"tyler","createdAt":"2026-12-06T00:00:00Z",
+                 "updatedAt":"2026-12-06T01:00:00Z","completedAt":null},
+         "comments":[],
+         "dispatch":[{"id":"dx_1","todoId":"td_1","attempt":1,"harness":"codex","reason":"code work","pinned":false,"status":"failed",
+                      "delegationId":"dl_1","runnerPid":null,"workdir":"","timeoutMs":900000,"outcome":"timed_out","summary":"","error":"timed out",
+                      "cardId":"ib_2","cardApplied":false,"createdAt":"2026-12-06T00:00:00Z","startedAt":"2026-12-06T00:00:01Z",
+                      "finishedAt":"2026-12-06T00:15:01Z","updatedAt":"2026-12-06T00:15:01Z"}]}
+        """#)
+        #expect(d.dispatch.count == 1)
+        let row = try #require(d.dispatch.first)
+        #expect(row.harness == "codex")
+        #expect(row.outcome == "timed_out")
+        #expect(row.delegationId == "dl_1")
+        #expect(row.cardId == "ib_2")
+    }
+
+    @Test func testTodoDetailDispatchDefaultsToEmpty() throws {
+        let d = try decode(TodoDetail.self, #"""
+        {"todo":{"id":"td_2","title":"Done task","description":"","project":"General","section":"Today","ownerType":"personal","assignee":"tyler",
+                 "status":"done","priority":"p2","dueDate":null,"createdBy":"tyler","createdAt":"2026-12-06T00:00:00Z",
+                 "updatedAt":"2026-12-06T01:00:00Z","completedAt":"2026-12-06T01:00:00Z"},
+         "comments":[]}
+        """#)
+        #expect(d.dispatch.isEmpty)
+    }
+
     @Test func testSecretsPresenceCanBeAString() throws {
         let s = try decode(SecretsState.self, #"""
         {"pin":"pinned","findings":[],"error":null,

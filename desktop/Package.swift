@@ -17,6 +17,7 @@ let package = Package(
             name: "Switchboard",
             dependencies: ["SwitchboardCore"],
             path: "Sources/Switchboard",
+            resources: [.copy("Resources")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .testTarget(

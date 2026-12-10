@@ -17,56 +17,32 @@ struct HarnessesView: View {
             case .loading: LoadingView()
             case .failed(let message): FailedView(message: message) { Task { await load() } }
             case .ready(let list):
-                ScrollView {
-                    VStack(spacing: 12) {
-                        ForEach(list) { h in
-                            Card {
-                                VStack(alignment: .leading, spacing: 10) {
-                                    HStack(alignment: .firstTextBaseline) {
-                                        Text(h.label).font(.system(size: 15, weight: .semibold))
-                                        Pill(text: h.state, tone: tone(h.state))
-                                        if h.tested != "tested" { Tag(text: h.tested.lowercased()) }
-                                        Spacer()
-                                        if ["hermes", "claude-code"].contains(h.id) {
-                                            Button(testing == h.id ? "Testing…" : "Test") { Task { await test(h) } }
-                                                .disabled(testing != nil)
-                                        }
-                                        if h.state != "installed" && h.state != "manual" {
-                                            Button(h.state == "not installed" ? "Install…" : "Review changes…") { reviewing = h }
-                                                .buttonStyle(.borderedProminent)
-                                        }
-                                    }
-                                    if !h.changedFiles.isEmpty {
-                                        Text("Would change: \(h.changedFiles.joined(separator: ", "))")
-                                            .font(.system(size: 11.5, design: .monospaced))
-                                            .foregroundStyle(Theme.ink2)
-                                    }
-                                    ForEach(h.notes, id: \.self) { note in
-                                        Text(note).font(.caption).foregroundStyle(Theme.ink3).textSelection(.enabled)
-                                    }
-                                    if let result = testResult, result.id == h.id {
-                                        VStack(alignment: .leading, spacing: 4) {
-                                            Label(result.ok ? "Connected" : "Test failed", systemImage: result.ok ? "checkmark.circle" : "xmark.circle")
-                                                .foregroundStyle(result.ok ? Theme.ok : Theme.danger)
-                                            Text("$ \(result.command)\n\(result.output)")
-                                                .font(.system(size: 11, design: .monospaced))
-                                                .foregroundStyle(Theme.ink2)
-                                                .lineLimit(12)
-                                                .textSelection(.enabled)
-                                                .padding(8)
-                                                .frame(maxWidth: .infinity, alignment: .leading)
-                                                .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 6))
-                                        }
-                                    }
-                                }
+                if list.isEmpty {
+                    EmptyStateView(title: "No harnesses", systemImage: "cable.connector")
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 12) {
+                            ForEach(list) { h in
+                                HarnessCard(
+                                    harness: h,
+                                    tone: tone(h.state),
+                                    testing: testing,
+                                    testResult: testResult?.id == h.id ? testResult : nil,
+                                    onTest: { Task { await test(h) } },
+                                    onReview: { reviewing = h }
+                                )
                             }
                         }
+                        .padding(.horizontal, 28)
+                        .padding(.top, 2)
+                        .padding(.bottom, 28)
+                        .frame(maxWidth: 980, alignment: .leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .padding(.horizontal, 28)
-                    .padding(.bottom, 28)
                 }
             }
         }
+        .background(Theme.canvas)
         .task(id: model.reloadToken) { await load() }
         .sheet(item: $reviewing) { h in
             HarnessDiffSheet(harness: h) { Task { await load() } }
@@ -103,6 +79,129 @@ struct HarnessesView: View {
     }
 }
 
+private struct HarnessCard: View {
+    let harness: Harness
+    let tone: Tone
+    let testing: String?
+    let testResult: HarnessTestResult?
+    let onTest: () -> Void
+    let onReview: () -> Void
+
+    var body: some View {
+        Card(padding: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .center, spacing: 10) {
+                    Text(harness.label)
+                        .font(SBFont.sectionTitle)
+                        .foregroundStyle(Theme.ink)
+                    Pill(text: harness.state, tone: tone)
+                    if harness.tested != "tested" && harness.tested.lowercased() != harness.state { Tag(text: harness.tested.lowercased()) }
+                    Spacer(minLength: 8)
+                    if ["hermes", "claude-code"].contains(harness.id) {
+                        Button {
+                            onTest()
+                        } label: {
+                            HStack(spacing: 5) {
+                                if testing == harness.id {
+                                    ProgressView().controlSize(.mini)
+                                }
+                                Text(testing == harness.id ? "Testing..." : "Test")
+                            }
+                        }
+                        .buttonStyle(SBButtonStyle(.secondary, size: .small))
+                        .disabled(testing != nil)
+                    }
+                    if harness.state != "installed" && harness.state != "manual" {
+                        Button(harness.state == "not installed" ? "Install..." : "Review changes...", action: onReview)
+                            .buttonStyle(SBButtonStyle(.primary, size: .small))
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 13)
+
+                if hasBody {
+                    Rectangle().fill(Theme.border).frame(height: 1)
+                    VStack(alignment: .leading, spacing: 8) {
+                        if !harness.changedFiles.isEmpty {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text("WOULD CHANGE")
+                                    .font(SBFont.micro)
+                                    .tracking(0.6)
+                                    .foregroundStyle(Theme.warn)
+                                Text(harness.changedFiles.joined(separator: ", "))
+                                    .font(SBFont.monoSmall)
+                                    .foregroundStyle(Theme.ink2)
+                                    .textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        ForEach(harness.notes, id: \.self) { note in
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Circle().fill(Theme.ink3).frame(width: 3.5, height: 3.5).offset(y: -2)
+                                Text(note)
+                                    .font(SBFont.caption)
+                                    .foregroundStyle(Theme.ink3)
+                                    .textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        if let result = testResult {
+                            TestOutput(result: result)
+                                .padding(.top, 2)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+    }
+
+    private var hasBody: Bool {
+        !harness.changedFiles.isEmpty || !harness.notes.isEmpty || testResult != nil
+    }
+}
+
+/// Terminal-style output box for a harness connection test.
+private struct TestOutput: View {
+    let result: HarnessTestResult
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(result.ok ? Theme.ok : Theme.danger)
+                    .frame(width: 6, height: 6)
+                Text(result.ok ? "Connected" : "Test failed")
+                    .font(SBFont.captionMedium)
+                    .foregroundStyle(result.ok ? Theme.ok : Theme.danger)
+                Spacer()
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            Rectangle().fill(Theme.border).frame(height: 1)
+            VStack(alignment: .leading, spacing: 4) {
+                if !result.command.isEmpty {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("$").foregroundStyle(Theme.ink3)
+                        Text(result.command).foregroundStyle(Theme.ink)
+                    }
+                }
+                Text(result.output)
+                    .foregroundStyle(Theme.ink2)
+                    .lineLimit(12)
+            }
+            .font(SBFont.monoSmall)
+            .textSelection(.enabled)
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.border, lineWidth: 1))
+    }
+}
+
 private struct HarnessDiffSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -114,51 +213,108 @@ private struct HarnessDiffSheet: View {
     @State private var applying = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Set up \(harness.label)").font(.headline)
-            if let log {
-                Text("Applied").foregroundStyle(Theme.ok)
-                Text(log.joined(separator: "\n"))
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            } else if let diff {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        ForEach(diff.files, id: \.self) { f in
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("\(f.isNew ? "new " : "")\(f.path)").font(.system(size: 12, weight: .semibold, design: .monospaced))
-                                DiffView(diff: f.diff)
-                            }
-                        }
-                        if !diff.links.isEmpty {
-                            SectionHeader(title: "Symlinks")
-                            ForEach(diff.links, id: \.self) { l in
-                                Text("\(l.link) → \(l.target)").font(.system(size: 11.5, design: .monospaced))
-                            }
-                        }
-                        if diff.files.isEmpty && diff.links.isEmpty {
-                            Text("Nothing to change.").foregroundStyle(Theme.ink2)
-                        }
-                    }
-                }
-            } else if error == nil {
-                LoadingView().frame(height: 200)
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Set up \(harness.label)")
+                    .font(SBFont.sectionTitle)
+                    .foregroundStyle(Theme.ink)
+                Text(log == nil ? "Review exactly what switchboard setup would write" : "Changes applied")
+                    .font(SBFont.caption)
+                    .foregroundStyle(log == nil ? Theme.ink3 : Theme.ok)
             }
-            if let error { ErrorBanner(message: error) }
-            HStack {
-                Text("Every file it edits is backed up first.").font(.caption).foregroundStyle(Theme.ink3)
+            .padding(.horizontal, 22)
+            .padding(.top, 20)
+            .padding(.bottom, 14)
+
+            Rectangle().fill(Theme.border).frame(height: 1)
+
+            Group {
+                if let log {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Pill(text: "Applied", tone: .ok)
+                            Text(log.joined(separator: "\n"))
+                                .font(SBFont.monoSmall)
+                                .foregroundStyle(Theme.ink2)
+                                .textSelection(.enabled)
+                                .padding(12)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 8))
+                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.border, lineWidth: 1))
+                        }
+                        .padding(22)
+                    }
+                } else if let diff {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 16) {
+                            ForEach(diff.files, id: \.self) { f in
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack(spacing: 6) {
+                                        if f.isNew { Pill(text: "new", tone: .accent) }
+                                        Text(f.path)
+                                            .font(SBFont.mono(12, weight: .semibold))
+                                            .foregroundStyle(Theme.ink)
+                                            .textSelection(.enabled)
+                                    }
+                                    DiffView(diff: f.diff)
+                                }
+                            }
+                            if !diff.links.isEmpty {
+                                SectionHeader(title: "Symlinks", trailing: "\(diff.links.count)")
+                                VStack(alignment: .leading, spacing: 4) {
+                                    ForEach(diff.links, id: \.self) { l in
+                                        HStack(spacing: 6) {
+                                            Text(l.link).foregroundStyle(Theme.ink)
+                                            Image(systemName: "arrow.right")
+                                                .font(.system(size: 9, weight: .semibold))
+                                                .foregroundStyle(Theme.ink3)
+                                            Text(l.target).foregroundStyle(Theme.ink2)
+                                        }
+                                        .font(SBFont.monoSmall)
+                                        .textSelection(.enabled)
+                                    }
+                                }
+                            }
+                            if diff.files.isEmpty && diff.links.isEmpty {
+                                EmptyStateView(title: "Nothing to change", systemImage: "checkmark.circle")
+                                    .frame(height: 220)
+                            }
+                        }
+                        .padding(22)
+                    }
+                } else if error == nil {
+                    LoadingView()
+                } else {
+                    Spacer()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            if let error { ErrorBanner(message: error).padding(.horizontal, 22).padding(.bottom, 12) }
+            Rectangle().fill(Theme.border).frame(height: 1)
+            HStack(spacing: 8) {
+                Image(systemName: "arrow.counterclockwise.circle")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.ink3)
+                Text("Every file it edits is backed up first.")
+                    .font(SBFont.caption)
+                    .foregroundStyle(Theme.ink3)
                 Spacer()
-                Button(log == nil ? "Cancel" : "Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(log == nil ? "Cancel" : "Done") { dismiss() }
+                    .buttonStyle(SBButtonStyle(log == nil ? .secondary : .primary))
+                    .keyboardShortcut(.cancelAction)
                 if log == nil {
-                    Button(applying ? "Applying…" : "Apply") { Task { await apply() } }
+                    Button(applying ? "Applying..." : "Apply") { Task { await apply() } }
+                        .buttonStyle(SBButtonStyle(.primary))
                         .keyboardShortcut(.defaultAction)
                         .disabled(diff == nil || applying)
                 }
             }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 14)
         }
-        .padding(20)
-        .frame(width: 760, height: 560)
+        .frame(width: 760, height: 580)
+        .background(Theme.canvas)
         .task {
             guard let api = model.api else { return }
             do {

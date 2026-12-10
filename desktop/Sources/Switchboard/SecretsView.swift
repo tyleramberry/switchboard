@@ -16,23 +16,28 @@ struct SecretsView: View {
     var body: some View {
         VStack(spacing: 0) {
             PageHeader(title: "Secrets", subtitle: "Agents use these through secret_run and never see the value") {
-                Button("Open in Browser") { model.openWebUI() }
-                    .buttonStyle(.bordered)
+                Button {
+                    model.openWebUI()
+                } label: {
+                    Label("Open in Browser", systemImage: "arrow.up.right.square")
+                }
+                .buttonStyle(SBButtonStyle(.secondary))
                 Button {
                     editing = SecretDraft()
                 } label: {
                     Label("Add secret", systemImage: "plus")
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(SBButtonStyle(.primary))
                 .keyboardShortcut("n", modifiers: .command)
             }
-            if let error { ErrorBanner(message: error).padding(.horizontal, 28).padding(.bottom, 8) }
+            if let error { ErrorBanner(message: error).padding(.horizontal, 28).padding(.bottom, 10) }
             switch state {
             case .loading: LoadingView()
             case .failed(let message): FailedView(message: message) { Task { await load() } }
             case .ready(let s): content(s)
             }
         }
+        .background(Theme.canvas)
         .task(id: model.reloadToken) { await load() }
         .sheet(item: $settingValueFor) { entry in
             SetValueSheet(entry: entry, present: state.value?.presence(of: entry.name) == .present) {
@@ -55,20 +60,34 @@ struct SecretsView: View {
 
     private func content(_ s: SecretsState) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 10) {
                     Pill(text: s.pin == "pinned" ? "manifest pinned" : s.pin == "tampered" ? "manifest changed since pinned" : "manifest \(s.pin)",
                          tone: s.pin == "pinned" ? .ok : s.pin == "tampered" ? .danger : .warn)
                     Spacer()
+                    if !s.entries.isEmpty {
+                        Text("\(s.entries.count) \(s.entries.count == 1 ? "secret" : "secrets")")
+                            .font(SBFont.monoSmall)
+                            .monospacedDigit()
+                            .foregroundStyle(Theme.ink3)
+                    }
                 }
                 if let err = s.error { ErrorBanner(message: err) }
-                ForEach(s.findings, id: \.self) { f in
-                    Label(f.message, systemImage: f.severity == "error" ? "xmark.octagon" : "exclamationmark.triangle")
-                        .font(.callout)
-                        .foregroundStyle(Theme.severity(f.severity))
+                if !s.findings.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(s.findings, id: \.self) { f in
+                            FindingLine(finding: f)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.surface2.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.border, lineWidth: 1))
                 }
                 if s.entries.isEmpty && s.error == nil {
                     EmptyStateView(title: "No secrets yet", systemImage: "key", message: "Add one here or with `switchboard secret`.")
+                        .frame(minHeight: 320)
                 }
                 ForEach(s.entries) { entry in
                     SecretCard(entry: entry, presence: s.presence(of: entry.name),
@@ -78,7 +97,10 @@ struct SecretsView: View {
                 }
             }
             .padding(.horizontal, 28)
+            .padding(.top, 2)
             .padding(.bottom, 28)
+            .frame(maxWidth: 980, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -104,6 +126,23 @@ struct SecretsView: View {
     }
 }
 
+private struct FindingLine: View {
+    let finding: DoctorFinding
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: finding.severity == "error" ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.severity(finding.severity))
+            Text(finding.message)
+                .font(SBFont.callout)
+                .foregroundStyle(finding.severity == "error" ? Theme.danger : Theme.ink2)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
 private struct SecretCard: View {
     let entry: SecretEntry
     let presence: SecretPresence
@@ -112,21 +151,44 @@ private struct SecretCard: View {
     let onDelete: () -> Void
 
     var body: some View {
-        Card {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(entry.name).font(.system(size: 14, weight: .semibold, design: .monospaced))
-                    presencePill
-                    Spacer()
-                    Button("Edit", action: onEdit)
-                    Button(presence == .present ? "Rotate value…" : "Set value…", action: onSetValue)
-                    Button(role: .destructive, action: onDelete) { Image(systemName: "trash") }
-                        .help("Delete entry")
+        Card(padding: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .center, spacing: 10) {
+                    Image(systemName: "key.horizontal")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Theme.ink3)
+                        .frame(width: 24, height: 24)
+                        .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 6))
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 8) {
+                            Text(entry.name)
+                                .font(SBFont.mono(13.5, weight: .semibold))
+                                .foregroundStyle(Theme.ink)
+                                .textSelection(.enabled)
+                            presencePill
+                        }
+                        if !entry.purpose.isEmpty {
+                            Text(entry.purpose)
+                                .font(SBFont.callout)
+                                .foregroundStyle(Theme.ink2)
+                                .lineLimit(2)
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    HStack(spacing: 6) {
+                        Button("Edit", action: onEdit)
+                            .buttonStyle(SBButtonStyle(.secondary, size: .small))
+                        Button(presence == .present ? "Rotate value..." : "Set value...", action: onSetValue)
+                            .buttonStyle(SBButtonStyle(.secondary, size: .small))
+                        SBIconButton(systemImage: "trash", help: "Delete entry", tone: .danger, size: 26, action: onDelete)
+                    }
                 }
-                if !entry.purpose.isEmpty {
-                    Text(entry.purpose).foregroundStyle(Theme.ink2)
-                }
-                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 14, verticalSpacing: 6) {
+                .padding(.horizontal, 16)
+                .padding(.vertical, 13)
+
+                Rectangle().fill(Theme.border).frame(height: 1)
+
+                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 18, verticalSpacing: 7) {
                     row("Store", "\(entry.store)\(entry.service.map { " · \($0)" } ?? "")\(entry.account.map { "/\($0)" } ?? "")")
                     if let env = entry.env { row("Env", env) }
                     row("Hosts", entry.hosts.isEmpty ? "none" : entry.hosts.joined(separator: ", "))
@@ -135,6 +197,10 @@ private struct SecretCard: View {
                         row("Commands", entry.commands.map { ([$0.program] + ($0.args ?? [])).joined(separator: " ") }.joined(separator: "\n"))
                     }
                 }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.surface2.opacity(0.35))
             }
         }
     }
@@ -149,8 +215,16 @@ private struct SecretCard: View {
 
     private func row(_ label: String, _ value: String) -> some View {
         GridRow {
-            Text(label).font(.caption).foregroundStyle(Theme.ink3)
-            Text(value).font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.ink2).textSelection(.enabled)
+            Text(label.uppercased())
+                .font(SBFont.micro)
+                .tracking(0.6)
+                .foregroundStyle(Theme.ink3)
+                .gridColumnAlignment(.leading)
+            Text(value)
+                .font(SBFont.monoBody)
+                .foregroundStyle(Theme.ink2)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -213,99 +287,127 @@ private struct SecretEditorSheet: View {
     @State private var error: String?
     @State private var validation: EntryValidation?
     @State private var saving = false
+    @FocusState private var commandsFocused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(draft.isNew ? "Add secret" : "Edit \(draft.name)").font(.headline)
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(draft.isNew ? "Add secret" : "Edit secret")
+                    .font(SBFont.sectionTitle)
+                    .foregroundStyle(Theme.ink)
+                if !draft.isNew {
+                    Text(draft.name)
+                        .font(SBFont.monoSmall)
+                        .foregroundStyle(Theme.ink3)
+                }
+            }
+            .padding(.horizontal, 22)
+            .padding(.top, 20)
+            .padding(.bottom, 14)
+
+            Rectangle().fill(Theme.border).frame(height: 1)
+
             ScrollView {
-                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 10) {
+                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 14) {
                     GridRow {
                         field("Name", hint: "UPPER_SNAKE") {
-                            TextField("", text: $draft.name)
-                                .textFieldStyle(.roundedBorder)
+                            SBTextField(placeholder: "API_TOKEN", text: $draft.name, monospace: true)
                                 .disabled(!draft.isNew)
+                                .opacity(draft.isNew ? 1 : 0.6)
                         }
                         field("Env var", hint: "defaults to name") {
-                            TextField("", text: $draft.env)
-                                .textFieldStyle(.roundedBorder)
+                            SBTextField(placeholder: "", text: $draft.env, monospace: true)
                         }
                     }
                     GridRow {
                         field("Purpose") {
-                            TextField("", text: $draft.purpose)
-                                .textFieldStyle(.roundedBorder)
+                            SBTextField(placeholder: "What agents use it for", text: $draft.purpose)
                         }
                         .gridCellColumns(2)
                     }
                     GridRow {
                         field("Store", hint: "keychain or 1password") {
-                            TextField("", text: $draft.store)
-                                .textFieldStyle(.roundedBorder)
+                            SBTextField(placeholder: "keychain", text: $draft.store, monospace: true)
                         }
                         field("Service") {
-                            TextField("", text: $draft.service)
-                                .textFieldStyle(.roundedBorder)
+                            SBTextField(placeholder: "switchboard", text: $draft.service, monospace: true)
                         }
                     }
                     GridRow {
                         field("Account", hint: "defaults to name") {
-                            TextField("", text: $draft.account)
-                                .textFieldStyle(.roundedBorder)
+                            SBTextField(placeholder: "", text: $draft.account, monospace: true)
                         }
-                        field("Timeout (seconds)") {
-                            TextField("", text: $draft.timeoutSec)
-                                .textFieldStyle(.roundedBorder)
+                        field("Timeout", hint: "seconds") {
+                            SBTextField(placeholder: "30", text: $draft.timeoutSec, monospace: true)
                         }
                     }
                     GridRow {
                         field("Allowed hosts", hint: "comma separated, exact hosts") {
-                            TextField("", text: $draft.hosts)
-                                .textFieldStyle(.roundedBorder)
+                            SBTextField(placeholder: "api.example.com", text: $draft.hosts, monospace: true)
                         }
                         .gridCellColumns(2)
                     }
                     GridRow {
                         field("HTTP header", hint: "optional") {
-                            TextField("Authorization", text: $draft.httpHeader)
-                                .textFieldStyle(.roundedBorder)
+                            SBTextField(placeholder: "Authorization", text: $draft.httpHeader, monospace: true)
                         }
                         field("HTTP template") {
-                            TextField("Bearer {value}", text: $draft.httpTemplate)
-                                .textFieldStyle(.roundedBorder)
+                            SBTextField(placeholder: "Bearer {value}", text: $draft.httpTemplate, monospace: true)
                         }
                     }
                     GridRow {
                         field("Allowed commands", hint: "one per line: /program then arg regexes, two spaces apart") {
                             TextEditor(text: $draft.commands)
-                                .font(.system(size: 12, design: .monospaced))
-                                .frame(minHeight: 72)
-                                .padding(4)
-                                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 6))
-                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.border))
+                                .font(SBFont.monoBody)
+                                .foregroundStyle(Theme.ink)
+                                .scrollContentBackground(.hidden)
+                                .focused($commandsFocused)
+                                .frame(minHeight: 84)
+                                .padding(6)
+                                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 7))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 7)
+                                        .stroke(commandsFocused ? Theme.accent.opacity(0.75) : Theme.border, lineWidth: 1)
+                                )
                         }
                         .gridCellColumns(2)
                     }
                 }
+                .padding(.horizontal, 22)
+                .padding(.vertical, 18)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            Text("Saving validates with the manifest parser and doctor, writes secrets.manifest.yaml, then re-pins it. Values are set separately.")
-                .font(.caption)
-                .foregroundStyle(Theme.ink3)
-            if let error { ErrorBanner(message: error) }
-            if let validation { validationView(validation) }
-            HStack {
-                Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Saving validates with the manifest parser and doctor, writes secrets.manifest.yaml, then re-pins it. Values are set separately.")
+                    .font(SBFont.caption)
+                    .foregroundStyle(Theme.ink3)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let error { ErrorBanner(message: error) }
+                if let validation { validationView(validation) }
+            }
+            .padding(.horizontal, 22)
+            .padding(.bottom, 14)
+
+            Rectangle().fill(Theme.border).frame(height: 1)
+            HStack(spacing: 8) {
                 Button("Validate") { Task { await validate() } }
+                    .buttonStyle(SBButtonStyle(.ghost))
                     .disabled(saving)
-                Button(saving ? "Saving…" : "Save") { Task { await save() } }
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .buttonStyle(SBButtonStyle(.secondary))
+                    .keyboardShortcut(.cancelAction)
+                Button(saving ? "Saving..." : "Save") { Task { await save() } }
+                    .buttonStyle(SBButtonStyle(.primary))
                     .keyboardShortcut(.defaultAction)
                     .disabled(!canSave || saving)
             }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 14)
         }
-        .padding(20)
-        .frame(width: 560, height: 600)
+        .frame(width: 580, height: 640)
+        .background(Theme.canvas)
     }
 
     private var canSave: Bool {
@@ -313,11 +415,11 @@ private struct SecretEditorSheet: View {
     }
 
     @ViewBuilder private func field(_ label: String, hint: String? = nil, @ViewBuilder content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Text(label).font(.caption).foregroundStyle(Theme.ink2)
+                Text(label).font(SBFont.captionMedium).foregroundStyle(Theme.ink2)
                 if let hint {
-                    Text(hint).font(.caption2).foregroundStyle(Theme.ink3)
+                    Text(hint).font(SBFont.caption).foregroundStyle(Theme.ink3).lineLimit(1)
                 }
             }
             content()
@@ -325,18 +427,14 @@ private struct SecretEditorSheet: View {
     }
 
     @ViewBuilder private func validationView(_ v: EntryValidation) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 6) {
             if !v.ok {
                 ForEach(v.errors, id: \.self) { ErrorBanner(message: $0) }
             } else if v.findings.isEmpty {
-                Label("Valid. No doctor findings.", systemImage: "checkmark.circle")
-                    .font(.caption)
-                    .foregroundStyle(Theme.ok)
+                Pill(text: "Valid. No doctor findings.", tone: .ok)
             } else {
                 ForEach(v.findings, id: \.self) { f in
-                    Label(f.message, systemImage: f.severity == "error" ? "xmark.octagon" : "exclamationmark.triangle")
-                        .font(.caption)
-                        .foregroundStyle(Theme.severity(f.severity))
+                    FindingLine(finding: f)
                 }
             }
         }
@@ -438,25 +536,52 @@ private struct SetValueSheet: View {
     @State private var saving = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(present ? "Rotate \(entry.name)" : "Set \(entry.name)").font(.headline)
-            SecureField("Paste the value", text: $value)
-                .textFieldStyle(.roundedBorder)
-                .onSubmit { Task { await save() } }
-            Text("Written straight to \(entry.store). It is never shown again, here or anywhere else.")
-                .font(.caption)
-                .foregroundStyle(Theme.ink3)
-            if let error { ErrorBanner(message: error) }
-            HStack {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(present ? "Rotate value" : "Set value")
+                    .font(SBFont.sectionTitle)
+                    .foregroundStyle(Theme.ink)
+                Text(entry.name)
+                    .font(SBFont.monoSmall)
+                    .foregroundStyle(Theme.ink3)
+            }
+            .padding(.horizontal, 22)
+            .padding(.top, 20)
+            .padding(.bottom, 16)
+
+            VStack(alignment: .leading, spacing: 10) {
+                SBTextField(placeholder: "Paste the value", text: $value, monospace: true, secure: true) {
+                    Task { await save() }
+                }
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Theme.ink3)
+                    Text("Written straight to \(entry.store). It is never shown again, here or anywhere else.")
+                        .font(SBFont.caption)
+                        .foregroundStyle(Theme.ink3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let error { ErrorBanner(message: error) }
+            }
+            .padding(.horizontal, 22)
+
+            Rectangle().fill(Theme.border).frame(height: 1).padding(.top, 18)
+            HStack(spacing: 8) {
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(saving ? "Saving…" : "Save") { Task { await save() } }
+                Button("Cancel") { dismiss() }
+                    .buttonStyle(SBButtonStyle(.secondary))
+                    .keyboardShortcut(.cancelAction)
+                Button(saving ? "Saving..." : "Save") { Task { await save() } }
+                    .buttonStyle(SBButtonStyle(.primary))
                     .keyboardShortcut(.defaultAction)
                     .disabled(value.count < 4 || saving)
             }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 14)
         }
-        .padding(20)
-        .frame(width: 440)
+        .frame(width: 460)
+        .background(Theme.canvas)
     }
 
     private func save() async {

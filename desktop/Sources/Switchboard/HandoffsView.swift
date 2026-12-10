@@ -13,9 +13,10 @@ struct HandoffsView: View {
     var body: some View {
         VStack(spacing: 0) {
             PageHeader(title: "Handoffs", subtitle: "What the last agent left for the next one") {
-                Toggle("Show resolved", isOn: $showResolved)
+                SBToggle(title: "Show resolved", isOn: $showResolved)
             }
-            if let error { ErrorBanner(message: error).padding(.horizontal, 28).padding(.bottom, 8) }
+            if let error { ErrorBanner(message: error).padding(.horizontal, 28).padding(.bottom, 10) }
+            Rectangle().fill(Theme.border).frame(height: 1)
             switch state {
             case .loading: LoadingView()
             case .failed(let message): FailedView(message: message) { Task { await load() } }
@@ -24,54 +25,37 @@ struct HandoffsView: View {
                 if list.isEmpty {
                     EmptyStateView(title: "No open handoffs", systemImage: "arrow.left.arrow.right", message: "Agents write one with the switchboard-handoff skill when a session ends.")
                 } else {
-                    HSplitView {
-                        List(list, selection: $selection) { h in
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(h.title).font(.system(size: 13, weight: .medium)).lineLimit(2)
-                                    .foregroundStyle(h.resolved ? Theme.ink3 : Theme.ink)
-                                HStack(spacing: 6) {
-                                    if let source = h.source { Tag(text: source) }
-                                    if h.resolved { Pill(text: "resolved", tone: .ok) }
-                                    Spacer()
-                                    Text(h.date)
+                    SBSplitPane(masterWidth: 360) {
+                        ScrollView {
+                            LazyVStack(spacing: 2) {
+                                ForEach(list) { h in
+                                    SBListRow(selected: selection == h.path) {
+                                        selection = h.path
+                                    } content: {
+                                        HandoffRow(handoff: h)
+                                    }
                                 }
-                                .font(.caption)
-                                .foregroundStyle(Theme.ink3)
                             }
-                            .padding(.vertical, 3)
-                            .tag(h.path)
+                            .padding(8)
                         }
-                        .frame(minWidth: 300, idealWidth: 380, maxWidth: 480)
+                        .background(Theme.canvas)
+                    } detail: {
                         Group {
                             if let h = list.first(where: { $0.path == selection }) {
-                                ScrollView {
-                                    VStack(alignment: .leading, spacing: 14) {
-                                        HStack(alignment: .top) {
-                                            VStack(alignment: .leading, spacing: 4) {
-                                                Text(h.title).font(.system(size: 20, weight: .semibold))
-                                                Text("\(h.date)\(h.source.map { " · from \($0)" } ?? "")")
-                                                    .font(.caption).foregroundStyle(Theme.ink3)
-                                            }
-                                            Spacer()
-                                            Button(h.resolved ? "Reopen" : "Mark resolved") {
-                                                Task { await resolve(h, !h.resolved) }
-                                            }
-                                        }
-                                        Divider()
-                                        MarkdownText(source: h.body)
-                                    }
-                                    .padding(24)
-                                    .frame(maxWidth: 820, alignment: .leading)
+                                HandoffDetail(handoff: h) {
+                                    Task { await resolve(h, !h.resolved) }
                                 }
+                                .id(h.path)
                             } else {
                                 EmptyStateView(title: "Pick a handoff", systemImage: "hand.point.left")
                             }
                         }
-                        .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Theme.surface)
                     }
                 }
             }
         }
+        .background(Theme.canvas)
         .task(id: model.reloadToken) { await load() }
     }
 
@@ -95,6 +79,122 @@ struct HandoffsView: View {
             await load()
         } catch {
             self.error = error.localizedDescription
+        }
+    }
+}
+
+private struct HandoffRow: View {
+    let handoff: Handoff
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(handoff.title)
+                .font(SBFont.rowTitle)
+                .foregroundStyle(handoff.resolved ? Theme.ink3 : Theme.ink)
+                .lineLimit(2)
+                .strikethrough(handoff.resolved, color: Theme.ink3.opacity(0.6))
+            HStack(spacing: 6) {
+                if let source = handoff.source { Tag(text: source) }
+                if handoff.resolved { Pill(text: "resolved", tone: .ok) }
+                Spacer(minLength: 6)
+                Text(handoff.date)
+                    .font(SBFont.monoSmall)
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.ink3)
+            }
+        }
+    }
+}
+
+private struct HandoffDetail: View {
+    let handoff: Handoff
+    let onToggle: () -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(alignment: .top, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(handoff.title)
+                            .font(SBFont.sans(22, weight: .semibold))
+                            .tracking(-0.4)
+                            .foregroundStyle(Theme.ink)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                        MetaFlow(spacing: 8) {
+                            Pill(text: handoff.resolved ? "resolved" : "open", tone: handoff.resolved ? .ok : .accent)
+                            Text(handoff.date)
+                                .font(SBFont.monoSmall)
+                                .monospacedDigit()
+                                .foregroundStyle(Theme.ink3)
+                                .padding(.vertical, 2)
+                            if let source = handoff.source {
+                                HStack(spacing: 6) {
+                                    Text("from")
+                                        .font(SBFont.caption)
+                                        .foregroundStyle(Theme.ink3)
+                                    Tag(text: source)
+                                }
+                            }
+                        }
+                        Text(handoff.path)
+                            .font(SBFont.monoSmall)
+                            .foregroundStyle(Theme.ink3)
+                            .textSelection(.enabled)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    Spacer(minLength: 8)
+                    Button(action: onToggle) {
+                        Label(handoff.resolved ? "Reopen" : "Mark resolved",
+                              systemImage: handoff.resolved ? "arrow.uturn.backward" : "checkmark")
+                    }
+                    .buttonStyle(SBButtonStyle(handoff.resolved ? .secondary : .primary))
+                }
+                Rectangle().fill(Theme.border).frame(height: 1)
+                MarkdownText(source: handoff.body)
+            }
+            .padding(28)
+            .frame(maxWidth: 780, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// Wrapping row for metadata chips so long tags never break mid-word.
+private struct MetaFlow: Layout {
+    var spacing: CGFloat = 6
+    var lineSpacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, lineHeight: CGFloat = 0, widest: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > maxWidth {
+                y += lineHeight + lineSpacing
+                x = 0
+                lineHeight = 0
+            }
+            x += size.width + spacing
+            widest = max(widest, x - spacing)
+            lineHeight = max(lineHeight, size.height)
+        }
+        return CGSize(width: min(widest, maxWidth), height: y + lineHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, lineHeight: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + size.width > bounds.maxX {
+                y += lineHeight + lineSpacing
+                x = bounds.minX
+                lineHeight = 0
+            }
+            view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            lineHeight = max(lineHeight, size.height)
         }
     }
 }

@@ -13,12 +13,20 @@ ROOT="$(pwd)"
 APP="$ROOT/build/Switchboard.app"
 
 swift build -c release --product Switchboard
-BIN="$(swift build -c release --product Switchboard --show-bin-path)/Switchboard"
+BIN_DIR="$(swift build -c release --product Switchboard --show-bin-path)"
+BIN="$BIN_DIR/Switchboard"
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Switchboard"
 cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
+
+if [[ -d "$BIN_DIR/Switchboard_Switchboard.bundle" ]]; then
+  cp -R "$BIN_DIR/Switchboard_Switchboard.bundle" "$APP/Contents/Resources/"
+fi
+if [[ -d "$ROOT/Sources/Switchboard/Resources/Fonts" ]]; then
+  cp -R "$ROOT/Sources/Switchboard/Resources/Fonts" "$APP/Contents/Resources/Fonts"
+fi
 
 if [[ -f "$ROOT/Resources/AppIcon.icns" ]]; then
   cp "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"

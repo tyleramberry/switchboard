@@ -7,6 +7,10 @@ struct SwitchboardApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var model = AppModel()
 
+    init() {
+        SBFonts.register()
+    }
+
     var body: some Scene {
         WindowGroup("Switchboard", id: "main") {
             RootView()
@@ -14,6 +18,7 @@ struct SwitchboardApp: App {
                 .frame(minWidth: 980, minHeight: 640)
                 .onAppear { appDelegate.model = model }
         }
+        .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1280, height: 820)
         .commands {
             CommandGroup(replacing: .newItem) {}
@@ -57,6 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var model: AppModel?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        SBFonts.register()
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -85,20 +91,43 @@ struct RootView: View {
         .tint(Theme.accent)
         .overlay(alignment: .bottom) {
             if let toast = model.toast {
-                Text(toast)
-                    .font(.callout)
-                    .foregroundStyle(Theme.canvas)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(Theme.ink.opacity(0.92), in: Capsule())
-                    .padding(.bottom, 20)
+                ToastPill(text: toast)
+                    .padding(.bottom, 24)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(.easeOut(duration: 0.2), value: model.toast)
+        .animation(.spring(response: 0.32, dampingFraction: 0.86), value: model.toast)
         #if DEBUG
         .onAppear { DebugSnapshots.runIfRequested(model) }
         #endif
+    }
+}
+
+/// Compact confirmation pill shown at the bottom of the window.
+private struct ToastPill: View {
+    let text: String
+
+    private var isError: Bool {
+        let lower = text.lowercased()
+        return lower.hasPrefix("could not") || lower.hasPrefix("failed") || lower.contains("error")
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: isError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(isError ? Theme.danger : Theme.ok)
+            Text(text)
+                .font(SBFont.captionMedium)
+                .foregroundStyle(Theme.inkInverted)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 7.5)
+        .background(Theme.ink, in: Capsule())
+        .overlay(Capsule().stroke(Theme.hairline, lineWidth: 1))
+        .shadow(color: Theme.modalShadow.opacity(0.6), radius: 14, y: 6)
+        .shadow(color: Theme.shadow, radius: 1.5, y: 0.5)
     }
 }
 

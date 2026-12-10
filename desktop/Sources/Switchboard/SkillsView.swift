@@ -16,34 +16,46 @@ struct SkillsView: View {
                 } label: {
                     Label("New skill", systemImage: "plus")
                 }
+                .buttonStyle(SBButtonStyle(.primary))
             }
+            Rectangle().fill(Theme.border).frame(height: 1)
             switch state {
             case .loading: LoadingView()
             case .failed(let message): FailedView(message: message) { Task { await load() } }
             case .ready(let skills):
                 let list = filter.isEmpty ? skills : skills.filter { $0.name.localizedCaseInsensitiveContains(filter) || $0.description.localizedCaseInsensitiveContains(filter) }
-                HSplitView {
+                SBSplitPane(masterWidth: 350) {
                     VStack(spacing: 0) {
-                        TextField("Filter", text: $filter)
-                            .textFieldStyle(.roundedBorder)
-                            .padding(10)
-                        List(list, selection: $selection) { skill in
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(skill.name).font(.system(size: 13, weight: .medium, design: .monospaced))
-                                Text(skill.description).font(.caption).foregroundStyle(Theme.ink2).lineLimit(2)
-                                if let v = skill.visibility {
-                                    HStack(spacing: 8) {
-                                        Reach(label: "Hermes", on: v.hermes)
-                                        Reach(label: "Claude", on: v.claude)
-                                        Reach(label: "Codex", on: v.codex)
+                        HStack(spacing: 8) {
+                            SBSearchBar(placeholder: "Filter skills", text: $filter)
+                            Text("\(list.count)")
+                                .font(SBFont.monoSmall)
+                                .monospacedDigit()
+                                .foregroundStyle(Theme.ink3)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.top, 12)
+                        .padding(.bottom, 8)
+                        if list.isEmpty {
+                            EmptyStateView(title: "No matches", systemImage: "magnifyingglass")
+                        } else {
+                            ScrollView {
+                                LazyVStack(spacing: 2) {
+                                    ForEach(list) { skill in
+                                        SBListRow(selected: selection == skill.name) {
+                                            selection = skill.name
+                                        } content: {
+                                            SkillRow(skill: skill)
+                                        }
                                     }
                                 }
+                                .padding(.horizontal, 8)
+                                .padding(.bottom, 8)
                             }
-                            .padding(.vertical, 3)
-                            .tag(skill.name)
                         }
                     }
-                    .frame(minWidth: 300, idealWidth: 380, maxWidth: 480)
+                    .background(Theme.canvas)
+                } detail: {
                     Group {
                         if let skill = skills.first(where: { $0.name == selection }) {
                             SkillDetail(skill: skill).id(skill.name)
@@ -51,10 +63,11 @@ struct SkillsView: View {
                             EmptyStateView(title: "Pick a skill", systemImage: "wand.and.stars")
                         }
                     }
-                    .frame(minWidth: 460, maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Theme.surface)
                 }
             }
         }
+        .background(Theme.canvas)
         .task(id: model.reloadToken) { await load() }
         .sheet(isPresented: $creating) {
             NewSkillSheet { name in
@@ -82,14 +95,51 @@ struct SkillsView: View {
     }
 }
 
+private struct SkillRow: View {
+    let skill: Skill
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(skill.name)
+                .font(SBFont.mono(12.5, weight: .medium))
+                .foregroundStyle(Theme.ink)
+                .lineLimit(1)
+            if !skill.description.isEmpty {
+                Text(skill.description)
+                    .font(SBFont.caption)
+                    .foregroundStyle(Theme.ink2)
+                    .lineLimit(2)
+                    .lineSpacing(1.5)
+            }
+            if let v = skill.visibility {
+                HStack(spacing: 10) {
+                    Reach(label: "Hermes", on: v.hermes)
+                    Reach(label: "Claude", on: v.claude)
+                    Reach(label: "Codex", on: v.codex)
+                }
+                .padding(.top, 2)
+            }
+        }
+    }
+}
+
+/// Small reach indicator: a filled dot when the harness sees the skill,
+/// a hollow ring when it does not.
 private struct Reach: View {
     let label: String
     let on: Bool
 
     var body: some View {
-        Label(label, systemImage: on ? "checkmark" : "minus")
-            .font(.system(size: 10.5))
-            .foregroundStyle(on ? Theme.ok : Theme.ink3)
+        HStack(spacing: 4) {
+            Circle()
+                .fill(on ? Theme.ok : Color.clear)
+                .overlay(Circle().stroke(on ? Color.clear : Theme.borderStrong, lineWidth: 1))
+                .frame(width: 6, height: 6)
+            Text(label)
+                .font(SBFont.monoMicro)
+                .foregroundStyle(on ? Theme.ink2 : Theme.ink3)
+        }
+        .help(on ? "\(label) sees this skill" : "Not linked into \(label)")
     }
 }
 
@@ -101,51 +151,87 @@ private struct SkillDetail: View {
     @State private var text = ""
     @State private var editing = false
     @State private var error: String?
+    @FocusState private var editorFocused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text(skill.name).font(.system(size: 18, weight: .semibold, design: .monospaced))
-                Spacer()
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(skill.name)
+                        .font(SBFont.mono(16, weight: .semibold))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                        .textSelection(.enabled)
+                    Text("skills/\(skill.name)/\(file)")
+                        .font(SBFont.monoSmall)
+                        .foregroundStyle(Theme.ink3)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 8)
                 if skill.files.count > 1 {
-                    Picker("File", selection: $file) {
-                        ForEach(skill.files, id: \.self) { Text($0).tag($0) }
-                    }
-                    .frame(maxWidth: 240)
+                    SBMenuPicker(
+                        label: "File",
+                        icon: "doc",
+                        options: skill.files.map { (value: $0, title: $0) },
+                        selection: $file
+                    )
+                    .disabled(editing)
                 }
                 if editing {
                     Button("Cancel") {
                         text = loaded?.content ?? ""
                         editing = false
                     }
+                    .buttonStyle(SBButtonStyle(.secondary))
+                    .keyboardShortcut(.cancelAction)
                     Button("Save") { Task { await save() } }
+                        .buttonStyle(SBButtonStyle(.primary))
                         .keyboardShortcut("s", modifiers: .command)
                         .disabled(text == loaded?.content)
                 } else {
-                    Button("Edit") { editing = true }
-                        .disabled(loaded == nil)
+                    Button {
+                        editing = true
+                    } label: {
+                        Label("Edit", systemImage: "pencil")
+                    }
+                    .buttonStyle(SBButtonStyle(.secondary))
+                    .disabled(loaded == nil)
                 }
             }
             .padding(.horizontal, 24)
             .padding(.vertical, 14)
-            if let error { ErrorBanner(message: error).padding(.horizontal, 24).padding(.bottom, 8) }
-            Divider()
+            if let error { ErrorBanner(message: error).padding(.horizontal, 24).padding(.bottom, 10) }
+            Rectangle().fill(Theme.border).frame(height: 1)
             if loaded == nil {
-                LoadingView()
+                if error == nil { LoadingView() } else { Spacer() }
             } else if editing {
                 TextEditor(text: $text)
-                    .font(.system(size: 12.5, design: .monospaced))
-                    .padding(12)
+                    .font(SBFont.mono(12.5))
+                    .foregroundStyle(Theme.ink)
+                    .scrollContentBackground(.hidden)
+                    .focused($editorFocused)
+                    .padding(10)
+                    .background(Theme.canvas, in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8)
+                            .stroke(editorFocused ? Theme.accent.opacity(0.6) : Theme.border, lineWidth: 1)
+                    )
+                    .padding(16)
+                    .onAppear { editorFocused = true }
             } else if file.hasSuffix(".md") {
                 ScrollView {
                     MarkdownText(source: text)
-                        .padding(24)
-                        .frame(maxWidth: 820, alignment: .leading)
+                        .padding(28)
+                        .frame(maxWidth: 780, alignment: .leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             } else {
-                ScrollView {
+                ScrollView([.vertical, .horizontal]) {
                     Text(text)
-                        .font(.system(size: 12, design: .monospaced))
+                        .font(SBFont.monoBody)
+                        .foregroundStyle(Theme.ink)
+                        .lineSpacing(2)
                         .textSelection(.enabled)
                         .padding(24)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -191,30 +277,67 @@ private struct NewSkillSheet: View {
     @State private var name = ""
     @State private var description = ""
     @State private var error: String?
+    @FocusState private var descFocused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("New skill").font(.headline)
-            TextField("name (lowercase, digits, . _ -)", text: $name)
-                .textFieldStyle(.roundedBorder)
-                .font(.system(.body, design: .monospaced))
-            TextField("When should an agent use it?", text: $description, axis: .vertical)
-                .textFieldStyle(.roundedBorder)
-                .lineLimit(2...4)
-            Text("Creates skills/\(name.isEmpty ? "<name>" : name)/SKILL.md in Home. Harnesses pick it up on their next sync.")
-                .font(.caption)
+        VStack(alignment: .leading, spacing: 0) {
+            Text("New skill")
+                .font(SBFont.sectionTitle)
+                .foregroundStyle(Theme.ink)
+                .padding(.horizontal, 22)
+                .padding(.top, 20)
+                .padding(.bottom, 16)
+
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Name").font(SBFont.captionMedium).foregroundStyle(Theme.ink2)
+                    SBTextField(placeholder: "lowercase, digits, . _ -", text: $name, monospace: true)
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Description").font(SBFont.captionMedium).foregroundStyle(Theme.ink2)
+                    TextField("When should an agent use it?", text: $description, axis: .vertical)
+                        .font(SBFont.callout)
+                        .foregroundStyle(Theme.ink)
+                        .textFieldStyle(.plain)
+                        .lineLimit(2...4)
+                        .focused($descFocused)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7.5)
+                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 7))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7)
+                                .stroke(descFocused ? Theme.accent.opacity(0.75) : Theme.border, lineWidth: 1)
+                        )
+                }
+                HStack(spacing: 4) {
+                    Text("Creates")
+                    Text("skills/\(name.isEmpty ? "<name>" : name)/SKILL.md")
+                        .font(SBFont.monoSmall)
+                        .foregroundStyle(Theme.ink2)
+                    Text("in Home. Harnesses pick it up on their next sync.")
+                }
+                .font(SBFont.caption)
                 .foregroundStyle(Theme.ink3)
-            if let error { ErrorBanner(message: error) }
-            HStack {
+                if let error { ErrorBanner(message: error) }
+            }
+            .padding(.horizontal, 22)
+
+            Rectangle().fill(Theme.border).frame(height: 1).padding(.top, 18)
+            HStack(spacing: 8) {
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel") { dismiss() }
+                    .buttonStyle(SBButtonStyle(.secondary))
+                    .keyboardShortcut(.cancelAction)
                 Button("Create") { Task { await create() } }
+                    .buttonStyle(SBButtonStyle(.primary))
                     .keyboardShortcut(.defaultAction)
                     .disabled(name.isEmpty || description.isEmpty)
             }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 14)
         }
-        .padding(20)
-        .frame(width: 460)
+        .frame(width: 480)
+        .background(Theme.canvas)
     }
 
     private func create() async {

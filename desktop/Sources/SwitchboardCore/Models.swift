@@ -73,6 +73,7 @@ public struct InboxCard: Decodable, Identifiable, Hashable, Sendable {
     public var id: String
     public var title: String
     public var summary: String
+    public var details: String?
     public var harness: String
     public var agent: String
     public var project: String
@@ -89,6 +90,24 @@ public struct InboxCard: Decodable, Identifiable, Hashable, Sendable {
     public var decidedAt: String?
     public var pickedUpAt: String?
     public var savedAsRule: Bool
+    public var session: InboxSession?
+    public var origin: String?
+    public var wake: CardWake?
+}
+
+/// The harness session that asked this card, so deciding can resume it.
+public struct InboxSession: Decodable, Hashable, Sendable {
+    public var id: String
+    public var cwd: String
+}
+
+/// What happened when a decided card resumed its harness session.
+public struct CardWake: Decodable, Hashable, Sendable {
+    public var status: String
+    public var reply: String
+    public var error: String
+    public var startedAt: String?
+    public var finishedAt: String?
 }
 
 public struct InboxCounts: Decodable, Sendable {
@@ -161,6 +180,69 @@ public struct TodoEnvelope: Decodable, Sendable {
 public struct TodoDetail: Decodable, Sendable {
     public var todo: Todo
     public var comments: [TodoComment]
+    public var dispatch: [DispatchRow]
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        todo = try c.decode(Todo.self, forKey: .todo)
+        comments = try c.decode([TodoComment].self, forKey: .comments)
+        dispatch = try c.decodeIfPresent([DispatchRow].self, forKey: .dispatch) ?? []
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case todo, comments, dispatch
+    }
+}
+
+/// `POST /api/todos/import` returns the tasks it created.
+public struct TodoImportResult: Decodable, Sendable {
+    public var created: [Todo]
+}
+
+/// One row of a dispatch plan or report.
+public struct DispatchPlanItem: Decodable, Hashable, Sendable {
+    public var todoId: String
+    public var title: String
+    public var harness: String?
+    public var action: String
+    public var reason: String
+    public var workdir: String
+    public var dispatchId: String?
+}
+
+/// `POST /api/todos/dispatch` returns this whether or not it was a dry run.
+public struct DispatchReport: Decodable, Sendable {
+    public var dryRun: Bool
+    public var section: String?
+    public var items: [DispatchPlanItem]
+    public var started: Int
+    public var queued: Int
+    public var skipped: Int
+    public var maxPerHarness: Int
+}
+
+/// A single dispatch attempt recorded against a to-do (todo_dispatches row).
+public struct DispatchRow: Decodable, Identifiable, Hashable, Sendable {
+    public var id: String
+    public var todoId: String
+    public var attempt: Int
+    public var harness: String
+    public var reason: String
+    public var pinned: Bool
+    public var status: String
+    public var delegationId: String?
+    public var runnerPid: Int?
+    public var workdir: String
+    public var timeoutMs: Int
+    public var outcome: String
+    public var summary: String
+    public var error: String
+    public var cardId: String?
+    public var cardApplied: Bool
+    public var createdAt: String
+    public var startedAt: String?
+    public var finishedAt: String?
+    public var updatedAt: String
 }
 
 public enum TodoStatus: String, CaseIterable, Identifiable, Sendable {

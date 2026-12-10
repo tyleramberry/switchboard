@@ -87,7 +87,7 @@ struct RootView: View {
             if let toast = model.toast {
                 Text(toast)
                     .font(.callout)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.canvas)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
                     .background(Theme.ink.opacity(0.92), in: Capsule())
@@ -128,7 +128,10 @@ private struct MenuBarContent: View {
         } else {
             Text("\(model.inboxOpen) decision\(model.inboxOpen == 1 ? "" : "s") waiting")
             ForEach(model.openInboxCards.prefix(8)) { card in
-                Button("\(card.priority.uppercased())  \(card.title)") { open(.inbox) }
+                Button(card.priority.uppercased() + "  " + card.title) {
+                    model.pendingTarget = card.id
+                    open(.inbox)
+                }
             }
         }
         Divider()

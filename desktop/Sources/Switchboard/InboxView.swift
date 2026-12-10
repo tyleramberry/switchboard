@@ -8,6 +8,7 @@ struct InboxScreen: View {
     @State private var view: InboxView = .open
     @State private var state: LoadState<InboxList> = .loading
     @State private var selection: InboxCard.ID?
+    @FocusState private var textFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -39,7 +40,7 @@ struct InboxScreen: View {
                         .frame(minWidth: 280, idealWidth: 340, maxWidth: 440)
                         Group {
                             if let card = list.cards.first(where: { $0.id == selection }) {
-                                InboxDetail(card: card, onChange: { Task { await load() } })
+                                InboxDetail(card: card, onChange: { Task { await load() } }, textFocused: $textFocused)
                                     .id(card.id)
                             } else {
                                 EmptyStateView(title: "Pick a card", systemImage: "hand.point.left")
@@ -50,7 +51,20 @@ struct InboxScreen: View {
                 }
             }
         }
+        .onKeyPress(characters: CharacterSet(charactersIn: "1234asjk"), phases: .down) { press in
+            guard !textFocused, let card = selectedCard else { return .ignored }
+            return handleKey(press.characters, card: card)
+        }
         .task(id: "\(model.reloadToken)-\(view.rawValue)") { await load() }
+        .onChange(of: model.pendingTarget) { _, target in
+            guard target != nil else { return }
+            Task { await load() }
+        }
+    }
+
+    private var selectedCard: InboxCard? {
+        guard let list = state.value, let selection else { return nil }
+        return list.cards.first { $0.id == selection }
     }
 
     private func label(_ v: InboxView) -> String {
@@ -64,7 +78,10 @@ struct InboxScreen: View {
         do {
             let list: InboxList = try await api.get("/api/inbox", query: ["view": view.rawValue])
             state = .ready(list)
-            if selection == nil || !list.cards.contains(where: { $0.id == selection }) {
+            if let target = model.pendingTarget, list.cards.contains(where: { $0.id == target }) {
+                selection = target
+                model.pendingTarget = nil
+            } else if selection == nil || !list.cards.contains(where: { $0.id == selection }) {
                 selection = list.cards.first?.id
             }
             if view == .open {
@@ -73,6 +90,61 @@ struct InboxScreen: View {
             }
         } catch {
             state = .failed(error.localizedDescription)
+        }
+    }
+
+    // MARK: Keyboard shortcuts (1-4 decide, a approve, s snooze 2h, j/k navigate)
+
+    private func handleKey(_ characters: String, card: InboxCard) -> KeyPress.Result {
+        switch characters {
+        case "j": moveSelection(1); return .handled
+        case "k": moveSelection(-1); return .handled
+        case "a": decide(card, "1"); return .handled
+        case "s": snooze(card, hours: 2); return .handled
+        default:
+            if let key = Int(characters), (1...4).contains(key), card.options.contains(where: { $0.key == characters }) {
+                decide(card, characters)
+                return .handled
+            }
+            return .ignored
+        }
+    }
+
+    private func moveSelection(_ delta: Int) {
+        guard let list = state.value, !list.cards.isEmpty else { return }
+        let ids = list.cards.map(\.id)
+        let index = selection.flatMap { ids.firstIndex(of: $0) } ?? -1
+        let next = max(0, min(ids.count - 1, index + delta))
+        selection = ids[next]
+    }
+
+    private func decide(_ card: InboxCard, _ decision: String) {
+        guard let api = model.api else { return }
+        Task {
+            do {
+                let result: InboxDecideResult = try await api.post(
+                    "/api/inbox/\(card.id)/decide",
+                    body: ["decision": .string(decision), "save_rule": .bool(false)]
+                )
+                model.show(result.rule != nil ? "Decided and saved as a rule" : "Decided: \(result.card.decisionLabel ?? decision)")
+                await load()
+            } catch {
+                model.show("Could not decide: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func snooze(_ card: InboxCard, hours: Int) {
+        guard let api = model.api else { return }
+        Task {
+            let until = Date().addingTimeInterval(TimeInterval(hours * 3600))
+            do {
+                let _: JSONValue = try await api.post("/api/inbox/\(card.id)/snooze", body: ["until": .string(until.ISO8601Format())])
+                model.show("Snoozed until \(until.formatted(date: .abbreviated, time: .shortened))")
+                await load()
+            } catch {
+                model.show("Could not snooze: \(error.localizedDescription)")
+            }
         }
     }
 }
@@ -103,12 +175,21 @@ private struct InboxDetail: View {
     @Environment(AppModel.self) private var model
     let card: InboxCard
     let onChange: () -> Void
+    var textFocused: FocusState<Bool>.Binding
 
     @State private var custom = ""
     @State private var feedback = ""
     @State private var saveRule = false
     @State private var working = false
     @State private var error: String?
+    @State private var detailsExpanded: Bool
+
+    init(card: InboxCard, onChange: @escaping () -> Void, textFocused: FocusState<Bool>.Binding) {
+        self.card = card
+        self.onChange = onChange
+        self.textFocused = textFocused
+        _detailsExpanded = State(initialValue: card.harness == "mysi")
+    }
 
     var body: some View {
         ScrollView {
@@ -128,8 +209,28 @@ private struct InboxDetail: View {
                             .font(.callout)
                             .foregroundStyle(Theme.warn)
                     }
+                    if card.session != nil || card.origin == "auto" {
+                        HStack(spacing: 8) {
+                            if card.session != nil {
+                                Pill(text: "resumes \(card.harness) session", tone: .accent)
+                            }
+                            if card.origin == "auto" {
+                                Text("from closing question").font(.caption).foregroundStyle(Theme.ink3)
+                            }
+                        }
+                    }
                 }
                 MarkdownText(source: card.summary)
+
+                if let details = card.details, !details.isEmpty {
+                    DisclosureGroup(isExpanded: $detailsExpanded) {
+                        MarkdownText(source: details)
+                            .padding(.top, 8)
+                    } label: {
+                        Text("Details").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.ink2)
+                    }
+                    .tint(Theme.accent)
+                }
 
                 if !card.artifacts.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
@@ -161,16 +262,59 @@ private struct InboxDetail: View {
                 }
                 HStack(spacing: 10) {
                     if card.savedAsRule { Pill(text: "saved as rule", tone: .accent) }
-                    Pill(text: card.pickedUpAt == nil ? "agent hasn't picked it up" : "picked up \(RelativeTime.ago(card.pickedUpAt))", tone: card.pickedUpAt == nil ? .warn : .ok)
+                    if let wake = card.wake {
+                        wakePill(wake)
+                    } else {
+                        Pill(text: card.pickedUpAt == nil ? "agent hasn't picked it up" : "picked up \(RelativeTime.ago(card.pickedUpAt))", tone: card.pickedUpAt == nil ? .warn : .ok)
+                    }
+                }
+                if let wake = card.wake {
+                    wakeDetail(wake)
                 }
             }
+        }
+    }
+
+    private func wakePill(_ wake: CardWake) -> some View {
+        switch wake.status {
+        case "waking": return Pill(text: "resuming \(card.harness)", tone: .warn)
+        case "woken": return Pill(text: "resumed \(card.harness)", tone: .ok)
+        default: return Pill(text: "resume failed", tone: .danger)
+        }
+    }
+
+    @ViewBuilder
+    private func wakeDetail(_ wake: CardWake) -> some View {
+        switch wake.status {
+        case "failed":
+            Text(wake.error.isEmpty ? "the resume failed" : wake.error)
+                .font(.caption)
+                .foregroundStyle(Theme.danger)
+                .textSelection(.enabled)
+        case "woken" where !wake.reply.isEmpty:
+            DisclosureGroup {
+                Text(wake.reply)
+                    .font(.system(size: 12, design: .monospaced))
+                    .textSelection(.enabled)
+                    .padding(.top, 6)
+            } label: {
+                Text("Agent replied \(RelativeTime.ago(wake.finishedAt ?? card.decidedAt))")
+                    .font(.caption)
+                    .foregroundStyle(Theme.ink2)
+            }
+        case "waking":
+            Text("Resuming the session with your answer since \(RelativeTime.ago(wake.startedAt ?? card.decidedAt))")
+                .font(.caption)
+                .foregroundStyle(Theme.ink2)
+        default:
+            EmptyView()
         }
     }
 
     private var decide: some View {
         VStack(alignment: .leading, spacing: 12) {
             SectionHeader(title: "Your call")
-            ForEach(card.options, id: \.self) { option in
+            ForEach(Array(card.options.enumerated()), id: \.element) { index, option in
                 Button {
                     Task { await decide(option.key) }
                 } label: {
@@ -181,11 +325,14 @@ private struct InboxDetail: View {
                             .frame(width: 18)
                         Text(option.label).foregroundStyle(Theme.ink)
                         Spacer()
+                        if index == 0 {
+                            Text("recommended").font(.caption).foregroundStyle(Theme.accent)
+                        }
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 9)
                     .background(Theme.surface, in: RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.borderStrong))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(index == 0 ? Theme.accent : Theme.borderStrong, lineWidth: index == 0 ? 1.5 : 1))
                     .contentShape(RoundedRectangle(cornerRadius: 8))
                 }
                 .buttonStyle(.plain)
@@ -194,12 +341,14 @@ private struct InboxDetail: View {
             HStack {
                 TextField("Or write your own answer", text: $custom)
                     .textFieldStyle(.roundedBorder)
+                    .focused(textFocused)
                     .onSubmit { Task { await decide(custom) } }
                 Button("Send") { Task { await decide(custom) } }
                     .disabled(custom.trimmingCharacters(in: .whitespaces).isEmpty || working)
             }
             TextField("Feedback for the agent (optional)", text: $feedback, axis: .vertical)
                 .textFieldStyle(.roundedBorder)
+                .focused(textFocused)
                 .lineLimit(2...5)
             Toggle("Save this as a rule so agents stop asking", isOn: $saveRule)
             HStack {

@@ -3,6 +3,7 @@ import SwitchboardCore
 
 struct MainView: View {
     @Environment(AppModel.self) private var model
+    @State private var showingPalette = false
 
     var body: some View {
         @Bindable var model = model
@@ -16,10 +17,33 @@ struct MainView: View {
             }
             .navigationSplitViewColumnWidth(min: 200, ideal: 220)
             .safeAreaInset(edge: .top) {
-                HStack(spacing: 9) {
-                    BrandMark()
-                    Text("Switchboard").font(.system(size: 14, weight: .semibold))
-                    Spacer()
+                VStack(spacing: 6) {
+                    HStack(spacing: 9) {
+                        BrandMark()
+                        Text("Switchboard").font(.system(size: 14, weight: .semibold))
+                        Spacer()
+                    }
+                    Button {
+                        showingPalette = true
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "magnifyingglass")
+                                .foregroundStyle(Theme.ink3)
+                            Text("Jump to...")
+                                .foregroundStyle(Theme.ink2)
+                            Spacer()
+                            Text("⌘K")
+                                .font(.system(size: 11))
+                                .foregroundStyle(Theme.ink3)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 6))
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.border))
+                        .contentShape(RoundedRectangle(cornerRadius: 6))
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut("k", modifiers: .command)
                 }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 8)
@@ -42,6 +66,7 @@ struct MainView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.canvas)
         }
+        .sheet(isPresented: $showingPalette) { CommandPaletteView() }
     }
 
     private func badge(for section: AppSection) -> Int {
